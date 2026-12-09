@@ -56,6 +56,15 @@ database:
     # Flyway opens one more connection at the start
     max-size: 2
 
+sauna:
+  # the cabin probe (HAS-592): the Shelly 1 with the add-on and its DS18B20 (registry 138, Gen1), polled every 30 s.
+  # No default on purpose: cholewa.required-properties refuses the start without the variable
+  probe:
+    address: ${sauna-probe-address}
+  history:
+    # the rows of cabin_temperature older than this are deleted every night at 03:40; a bare number is days, 31 to 3650
+    retention: 365d
+
 server:
   port: 6200
 management:
@@ -88,6 +97,9 @@ cholewa:
     # in every profile, a local run included (the owner's env file has it)
     - property: database.password
       variable: database-password
+    # the address of the cabin probe comes from the manifest (HAS-592); a local run takes it from the env file too
+    - property: sauna.probe.address
+      variable: sauna-probe-address
   notification:
     enabled: true
     # a headers exchange, and "env" is one of the two headers it routes by
@@ -152,6 +164,11 @@ spring:
 
 database:
   password: test
+
+# nothing in a test calls the device: scheduling is off, and a client that tried would find no server here
+sauna:
+  probe:
+    address: localhost:1
 
 logbook:
   format:

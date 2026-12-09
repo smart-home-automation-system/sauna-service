@@ -3,6 +3,7 @@ package cloud.cholewa.sauna;
 import cloud.cholewa.commons.database.DatabaseProperties;
 import cloud.cholewa.commons.notification.NotificationProperties;
 import cloud.cholewa.commons.notification.NotificationPublisher;
+import cloud.cholewa.sauna.config.ProbeProperties;
 import org.junit.jupiter.api.Test;
 import org.springframework.amqp.core.Message;
 import org.springframework.amqp.rabbit.connection.CachingConnectionFactory;
@@ -13,6 +14,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.ApplicationContext;
 import org.springframework.core.env.Environment;
+import org.springframework.scheduling.annotation.ScheduledAnnotationBeanPostProcessor;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.util.ReflectionTestUtils;
 
@@ -41,6 +43,8 @@ class SaunaServiceApplicationTest {
     private NotificationProperties notificationProperties;
     @Autowired
     private DatabaseProperties databaseProperties;
+    @Autowired
+    private ProbeProperties probeProperties;
 
     @Test
     void contextLoads() {
@@ -80,6 +84,21 @@ class SaunaServiceApplicationTest {
         assertThat(environment.getProperty("cholewa.required-properties[0].variable")).isEqualTo("rabbitmq-password");
         assertThat(environment.getProperty("cholewa.required-properties[1].property")).isEqualTo("database.password");
         assertThat(environment.getProperty("cholewa.required-properties[1].variable")).isEqualTo("database-password");
+    }
+
+    //the address of the cabin probe has no default either (HAS-592), and a context test points it at an address nothing
+    //listens on
+    @Test
+    void should_require_the_address_of_the_cabin_probe() {
+        assertThat(environment.getProperty("cholewa.required-properties[2].property")).isEqualTo("sauna.probe.address");
+        assertThat(environment.getProperty("cholewa.required-properties[2].variable")).isEqualTo("sauna-probe-address");
+        assertThat(probeProperties.address()).isEqualTo("localhost:1");
+    }
+
+    //the poll of the probe and the retention never run in a context test: neither the device nor the database is called
+    @Test
+    void should_schedule_nothing_in_tests() {
+        assertThat(applicationContext.getBeansOfType(ScheduledAnnotationBeanPostProcessor.class)).isEmpty();
     }
 
     //Flyway is off in a context test, and the pool opens nothing eagerly: no test reaches a database
