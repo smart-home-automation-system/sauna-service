@@ -1,0 +1,163 @@
+spring:
+  application:
+    name: sauna-service
+    version: @project.version@
+  profiles:
+    active: home
+  webflux:
+    base-path: "/home/sauna"
+  reactor:
+    # default LIMITED restores ThreadLocals only in "tap" and "handle", so traceId would be
+    # missing from the MDC of every log statement inside a reactive chain
+    context-propagation: auto
+  # the migrations of the database home-automation-sauna (HAS-591) - over JDBC, the URL from the secret database (key
+  # flyway-url-sauna), or built from database.* for a local run
+  flyway:
+    url: ${flyway-url:jdbc:postgresql://${database.host}:${database.port}/${database.name}}
+    user: ${database.username}
+    password: ${database.password}
+    enabled: on
+  # the only thing this service does on the broker is publishing notifications (the technical channel and the household
+  # events of the sauna), so its one connection goes straight to their virtual host - no /device listener, the devices
+  # are read over HTTP
+  rabbitmq:
+    host: rabbitmq-headless
+    port: 5672
+    username: notification
+    # no default on purpose: with one the pod would start, turn Ready and fail every publish.
+    # cholewa.required-properties refuses the start without the variable - the binder alone would take the
+    # placeholder for the password
+    password: ${rabbitmq-password}
+    virtual-host: /notification
+    connection-timeout: 10s
+    requested-heartbeat: 10s
+    # a send that returns proves nothing: the broker confirms an unroutable message too. With
+    # correlated confirms and returns the publisher learns whether the message is in a queue
+    publisher-confirm-type: correlated
+    publisher-returns: true
+    template:
+      mandatory: true
+      # defaults to false; without it the published message carries no traceparent and the trace stops at the queue
+      observation-enabled: true
+
+# the database home-automation-sauna (HAS-591): the cabin temperature and the sessions from HAS-592 on
+database:
+  host: ${database-host:localhost}
+  port: ${database-port:5432}
+  name: ${database-name:dummyName}
+  username: ${database-user:dummyUser}
+  # no default on purpose: cholewa.required-properties refuses the start without it, before Flyway or the pool try a
+  # password that is not one
+  password: ${database-password}
+  pool:
+    # this service's share of the 47 connections of the managed database (heating 2 / database 4 / water 2 / presence 2 /
+    # blinds 2 / weather 2 / light 2 / appliance 2 / energy 2 / aircon 2 / gate 2 / safety 2 / media 2 / boiler 2 /
+    # sauna 2 - 32 allotted, with the 3 of ristretto 35 of 47, HAS-591). The Deployment is recreated, never rolled;
+    # Flyway opens one more connection at the start
+    max-size: 2
+
+server:
+  port: 6200
+management:
+  server:
+    port: 8200
+  endpoint:
+    health:
+      # a 404 on the readiness path crash-loops the pod, so the probe groups are pinned here
+      # instead of relying on Boot detecting the Kubernetes platform - and kept in the shared
+      # document, where the paths can be exercised locally on 8019 before the manifest ships
+      probes:
+        enabled: true
+  endpoints:
+    web:
+      exposure:
+        include: health,info,prometheus
+  tracing:
+    sampling:
+      # default 0.1; a home system generates so little traffic that sampling everything is free,
+      # and a partially sampled trace is useless when it is the only record of a request
+      probability: 1.0
+
+# the notification publisher of cholewa-commons, over the one connection above. It refuses to
+# start without the confirms, the returns and the mandatory flag set there
+cholewa:
+  # refuses the start before the first bean when one of these has no value
+  required-properties:
+    - property: spring.rabbitmq.password
+      variable: rabbitmq-password
+    # in every profile, a local run included (the owner's env file has it)
+    - property: database.password
+      variable: database-password
+  notification:
+    enabled: true
+    # a headers exchange, and "env" is one of the two headers it routes by
+    exchange: notification
+    env: prod
+    confirm-timeout: 10s
+
+logbook:
+  format:
+    style: json
+
+logging:
+  structured:
+    format:
+      console: logstash
+  level:
+    org.zalando.logbook: trace
+
+---
+
+spring:
+  config:
+    activate:
+      on-profile: local
+  rabbitmq:
+    host: localhost
+    # a run on a workstation starts without the variable; it takes the real password only to publish a notification
+    password: ${rabbitmq-password:dummyPassword}
+
+server:
+  port: 6019
+management:
+  server:
+    port: 8019
+
+cholewa:
+  notification:
+    # a run outside the cluster publishes into the dev queue, never to the channel of the house
+    env: dev
+
+logbook:
+  format:
+    style: http
+
+logging:
+  structured:
+    format:
+      console: ""
+
+---
+
+spring:
+  config:
+    activate:
+      on-profile: test
+  # nothing connects to the broker in a test: the connection is opened by the first publish
+  rabbitmq:
+    password: dummy
+  # the pool opens nothing eagerly and Flyway is off: a context test never reaches a database
+  flyway:
+    enabled: false
+
+database:
+  password: test
+
+logbook:
+  format:
+    style: http
+
+logging:
+  structured:
+    format:
+      console: ""

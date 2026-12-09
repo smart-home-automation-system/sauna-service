@@ -1,0 +1,300 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+	<modelVersion>4.0.0</modelVersion>
+
+	<parent>
+		<groupId>org.springframework.boot</groupId>
+		<artifactId>spring-boot-starter-parent</artifactId>
+		<version>4.2.0</version>
+		<relativePath/>
+		<!-- lookup parent from a repository -->
+	</parent>
+
+	<groupId>cloud.cholewa</groupId>
+	<artifactId>sauna-service</artifactId>
+	<version>0.0.1-SNAPSHOT</version>
+
+	<name>sauna-service</name>
+	<description>The wood-fired sauna of the house - its cabin temperature, its sessions, the household told when it is ready, the preheat of the vestibule and its lights</description>
+
+	<properties>
+		<java.version>21</java.version>
+		<!-- default empty; jacoco:prepare-agent overrides it in the sonar workflow -->
+		<argLine/>
+		<sonar.organization>smart-home-automation-system</sonar.organization>
+		<sonar.projectKey>smart-home-automation-system_sauna-service</sonar.projectKey>
+		<sonar.host.url>https://sonarcloud.io</sonar.host.url>
+		<!-- main() only starts Spring - a test that called it would start the whole application on its ports; the context
+		     itself is covered by SaunaServiceApplicationTest -->
+		<sonar.coverage.exclusions>**/SaunaServiceApplication.java</sonar.coverage.exclusions>
+
+		<logbook.version>4.2.0</logbook.version>
+
+		<!--  internal dependencies versions-->
+		<cholewa-commons.version>2.0.0</cholewa-commons.version>
+		<smart-home-sdk.version>1.31.0</smart-home-sdk.version>
+		<shelly-client.version>2.8.0</shelly-client.version>
+
+		<!--  plugins versions - the plugins the Boot parent manages carry no version of their own (owner, 2026-11-24)-->
+		<tidy-maven-plugin.version>1.5.1</tidy-maven-plugin.version>
+	</properties>
+
+	<dependencies>
+		<!--  internal dependencies versions-->
+		<!-- the error contract, the pooled R2DBC factory (database.*), NotificationPublisher, the pod-named broker
+		     connection, the required properties, Logbook in the reactive chain and the scheduler pool -->
+		<dependency>
+			<groupId>cloud.cholewa</groupId>
+			<artifactId>cholewa-commons</artifactId>
+			<version>${cholewa-commons.version}</version>
+		</dependency>
+		<!-- the household events of the sauna (HouseholdNotification, HouseholdEvent sauna started / ready / heating
+		     stalled - HAS-589), published from HAS-594 -->
+		<dependency>
+			<groupId>cloud.cholewa</groupId>
+			<artifactId>smart-home-sdk</artifactId>
+			<version>${smart-home-sdk.version}</version>
+		</dependency>
+		<!-- the probe of the cabin (ShellyGen1Client, HAS-592) and the preheat plug of the vestibule (ShellyRpcClient,
+		     HAS-595). The library also registers ShellyMqttDecoder, unused here: no /device listener -->
+		<dependency>
+			<groupId>cloud.cholewa</groupId>
+			<artifactId>shelly-client</artifactId>
+			<version>${shelly-client.version}</version>
+		</dependency>
+
+		<dependency>
+			<groupId>org.springframework.boot</groupId>
+			<artifactId>spring-boot-starter-webflux</artifactId>
+		</dependency>
+		<!-- the WebClient.Builder bean: only a client built from the injected builder is traced and logged by Logbook -->
+		<dependency>
+			<groupId>org.springframework.boot</groupId>
+			<artifactId>spring-boot-starter-webclient</artifactId>
+		</dependency>
+		<!-- the one broker connection: /notification, where NotificationPublisher of cholewa-commons tells the technical
+		     channel and the household - nothing is consumed -->
+		<dependency>
+			<groupId>org.springframework.boot</groupId>
+			<artifactId>spring-boot-starter-rabbitmq</artifactId>
+		</dependency>
+		<!-- the database home-automation-sauna: R2DBC for the service, the pool from cholewa-commons (database.*), Flyway
+		     over JDBC for the migrations -->
+		<dependency>
+			<groupId>org.springframework.boot</groupId>
+			<artifactId>spring-boot-starter-data-r2dbc</artifactId>
+		</dependency>
+		<dependency>
+			<groupId>org.springframework.boot</groupId>
+			<artifactId>spring-boot-starter-flyway</artifactId>
+		</dependency>
+		<dependency>
+			<groupId>org.flywaydb</groupId>
+			<artifactId>flyway-database-postgresql</artifactId>
+		</dependency>
+		<dependency>
+			<groupId>org.springframework</groupId>
+			<artifactId>spring-jdbc</artifactId>
+		</dependency>
+		<dependency>
+			<groupId>org.postgresql</groupId>
+			<artifactId>postgresql</artifactId>
+			<scope>runtime</scope>
+		</dependency>
+		<dependency>
+			<groupId>org.postgresql</groupId>
+			<artifactId>r2dbc-postgresql</artifactId>
+			<scope>runtime</scope>
+		</dependency>
+		<!-- required by logbook's WebFluxNettyClientConfiguration; logbook declares it optional -->
+		<dependency>
+			<groupId>org.springframework.boot</groupId>
+			<artifactId>spring-boot-http-client</artifactId>
+		</dependency>
+		<dependency>
+			<groupId>org.zalando</groupId>
+			<artifactId>logbook-spring-boot-webflux-autoconfigure</artifactId>
+			<version>${logbook.version}</version>
+		</dependency>
+		<dependency>
+			<groupId>org.springframework.boot</groupId>
+			<artifactId>spring-boot-starter-actuator</artifactId>
+		</dependency>
+		<dependency>
+			<groupId>io.micrometer</groupId>
+			<artifactId>micrometer-registry-prometheus</artifactId>
+			<scope>runtime</scope>
+		</dependency>
+		<!-- tracing: the Boot module carries BraveAutoConfiguration, the bridge the Brave
+		     implementation it is conditional on; no exporter, the trace lives in the logs -->
+		<dependency>
+			<groupId>org.springframework.boot</groupId>
+			<artifactId>spring-boot-micrometer-tracing-brave</artifactId>
+		</dependency>
+		<dependency>
+			<groupId>io.micrometer</groupId>
+			<artifactId>micrometer-tracing-bridge-brave</artifactId>
+		</dependency>
+		<dependency>
+			<groupId>org.springframework.boot</groupId>
+			<artifactId>spring-boot-configuration-processor</artifactId>
+			<optional>true</optional>
+		</dependency>
+		<dependency>
+			<groupId>org.projectlombok</groupId>
+			<artifactId>lombok</artifactId>
+			<optional>true</optional>
+		</dependency>
+
+		<dependency>
+			<groupId>org.springframework.boot</groupId>
+			<artifactId>spring-boot-starter-test</artifactId>
+			<scope>test</scope>
+		</dependency>
+		<dependency>
+			<groupId>org.springframework.boot</groupId>
+			<artifactId>spring-boot-starter-webflux-test</artifactId>
+			<scope>test</scope>
+		</dependency>
+		<dependency>
+			<groupId>org.springframework.boot</groupId>
+			<artifactId>spring-boot-starter-data-r2dbc-test</artifactId>
+			<scope>test</scope>
+		</dependency>
+		<dependency>
+			<groupId>org.springframework.boot</groupId>
+			<artifactId>spring-boot-starter-flyway-test</artifactId>
+			<scope>test</scope>
+		</dependency>
+		<!-- a PostgreSQL in Docker for the repository tests of the PostgreSQL-only statements to come; nothing starts a
+		     container until a test asks for one -->
+		<dependency>
+			<groupId>org.testcontainers</groupId>
+			<artifactId>testcontainers-junit-jupiter</artifactId>
+			<scope>test</scope>
+		</dependency>
+		<dependency>
+			<groupId>org.testcontainers</groupId>
+			<artifactId>testcontainers-postgresql</artifactId>
+			<scope>test</scope>
+		</dependency>
+	</dependencies>
+
+	<repositories>
+		<repository>
+			<id>github-prv</id>
+			<url>https://maven.pkg.github.com/magikabdul/*</url>
+		</repository>
+		<repository>
+			<id>github-org-smart-home</id>
+			<url>https://maven.pkg.github.com/smart-home-automation-system/*</url>
+		</repository>
+	</repositories>
+
+	<build>
+		<plugins>
+			<plugin>
+				<groupId>org.apache.maven.plugins</groupId>
+				<artifactId>maven-compiler-plugin</artifactId>
+				<configuration>
+					<annotationProcessorPaths>
+						<path>
+							<groupId>org.springframework.boot</groupId>
+							<artifactId>spring-boot-configuration-processor</artifactId>
+						</path>
+						<path>
+							<groupId>org.projectlombok</groupId>
+							<artifactId>lombok</artifactId>
+						</path>
+					</annotationProcessorPaths>
+				</configuration>
+			</plugin>
+			<plugin>
+				<groupId>org.springframework.boot</groupId>
+				<artifactId>spring-boot-maven-plugin</artifactId>
+				<configuration>
+					<excludes>
+						<exclude>
+							<groupId>org.projectlombok</groupId>
+							<artifactId>lombok</artifactId>
+						</exclude>
+					</excludes>
+				</configuration>
+			</plugin>
+			<plugin>
+				<groupId>org.apache.maven.plugins</groupId>
+				<artifactId>maven-dependency-plugin</artifactId>
+				<executions>
+					<execution>
+						<goals>
+							<goal>properties</goal>
+						</goals>
+					</execution>
+				</executions>
+			</plugin>
+
+			<plugin>
+				<groupId>org.apache.maven.plugins</groupId>
+				<artifactId>maven-surefire-plugin</artifactId>
+				<configuration>
+					<argLine>@{argLine} -javaagent:${org.mockito:mockito-core:jar} -Xshare:off</argLine>
+					<!-- the test document of application.yaml switches the console logs back to plain text and logbook to
+					     http style; without this only a class carrying @ActiveProfiles would get it -->
+					<systemPropertyVariables>
+						<spring.profiles.active>test</spring.profiles.active>
+					</systemPropertyVariables>
+					<includes>
+						<include>**/*Test.java</include>
+						<include>**/*IT.java</include>
+					</includes>
+				</configuration>
+			</plugin>
+			<plugin>
+				<groupId>org.apache.maven.plugins</groupId>
+				<artifactId>maven-enforcer-plugin</artifactId>
+				<executions>
+					<execution>
+						<configuration>
+							<ignoreCache>true</ignoreCache>
+							<rules>
+								<banDuplicatePomDependencyVersions/>
+								<dependencyConvergence/>
+							</rules>
+						</configuration>
+						<goals>
+							<goal>enforce</goal>
+						</goals>
+					</execution>
+				</executions>
+			</plugin>
+
+			<plugin>
+				<groupId>org.codehaus.mojo</groupId>
+				<artifactId>tidy-maven-plugin</artifactId>
+				<version>${tidy-maven-plugin.version}</version>
+				<executions>
+					<execution>
+						<goals>
+							<goal>check</goal>
+						</goals>
+					</execution>
+				</executions>
+			</plugin>
+
+			<plugin>
+				<groupId>org.codehaus.mojo</groupId>
+				<artifactId>versions-maven-plugin</artifactId>
+				<configuration>
+					<ignoredVersions>(?i).*(beta|milestone|rc|alpha|snapshot|preview|m\d+|b\d+).*</ignoredVersions>
+				</configuration>
+				<executions>
+					<execution>
+						<goals>
+							<goal>display-property-updates</goal>
+						</goals>
+					</execution>
+				</executions>
+			</plugin>
+		</plugins>
+	</build>
+</project>
