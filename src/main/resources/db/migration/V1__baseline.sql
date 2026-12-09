@@ -1,0 +1,3 @@
+-- The first migration of the database home-automation-sauna (HAS-591, epic HAS-588): an empty baseline. Its first run
+-- proves the grant on the schema public - Flyway creates its history table there - before the first table of the
+-- service, the cabin temperature of HAS-592 (V2).
