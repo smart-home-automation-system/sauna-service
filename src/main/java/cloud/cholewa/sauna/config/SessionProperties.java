@@ -26,6 +26,8 @@ import java.time.temporal.ChronoUnit;
  * @param endAfter       ... for this long without a break ends the session by cooling - the door dips seen on 29.11
  *                       (3 min below 62 C) must stay shorter
  * @param abandonedAfter a session never ready ends after this long without a new maximum
+ * @param stalledAfter   a session heating and not ready that made no new maximum for this long is told as stalled
+ *                       (HAS-594) - once a session; shorter than {@code abandonedAfter}
  * @param rearmBelow     after an end other than by cooling, a rise of the start rule reopens the same session while the
  *                       cabin has not fallen below this (C); below it a rise is a new session
  */
@@ -38,6 +40,7 @@ public record SessionProperties(
     @NotNull @DecimalMin("20") @DecimalMax("120") BigDecimal endBelow,
     @NotNull @DurationMin(minutes = 1) @DurationMax(minutes = 60) @DurationUnit(ChronoUnit.MINUTES) Duration endAfter,
     @NotNull @DurationMin(minutes = 10) @DurationMax(hours = 6) @DurationUnit(ChronoUnit.MINUTES) Duration abandonedAfter,
+    @NotNull @DurationMin(minutes = 5) @DurationMax(hours = 3) @DurationUnit(ChronoUnit.MINUTES) Duration stalledAfter,
     @NotNull @DecimalMin("20") @DecimalMax("120") BigDecimal rearmBelow
 ) {
 
@@ -46,5 +49,11 @@ public record SessionProperties(
     boolean isOrdered() {
         return rearmBelow == null || endBelow == null || readyAbove == null
             || (rearmBelow.compareTo(endBelow) < 0 && endBelow.compareTo(readyAbove) < 0);
+    }
+
+    //a stall told after the session was abandoned would never be told
+    @AssertTrue(message = "stalled-after must be shorter than abandoned-after")
+    boolean isStalledBeforeAbandoned() {
+        return stalledAfter == null || abandonedAfter == null || stalledAfter.compareTo(abandonedAfter) < 0;
     }
 }

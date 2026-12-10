@@ -78,6 +78,9 @@ sauna:
     end-after: 10m
     # a session never ready ends after this long without a new maximum
     abandoned-after: 90m
+    # a session heating and not ready with no new maximum for this long is told as stalled - add wood or check the door
+    # (HAS-594); once a session. On 28.11 the plateau at 63.9 C, never on 29.11 and 7.12
+    stalled-after: 20m
     # after an end other than by cooling, a rise reopens the same session while the cabin has not fallen below this (C)
     rearm-below: 50
 

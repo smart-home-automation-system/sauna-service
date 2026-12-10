@@ -22,8 +22,8 @@ review - the owner had Claude scaffold the service (HAS-591) and reviews it in I
   session by hand). To come: the preheat plug (HAS-595) on the LAN over HTTP, `energy-service` for the load shedding (HAS-596), `light-service` for
   the lights (HAS-606).
 - Publishes to: the headers exchange `notification` on `/notification` (`NotificationPublisher` of `cholewa-commons`) -
-  nothing yet; the household events from HAS-594. Consumes nothing: **no `/device` listener**, the devices are read over
-  HTTP.
+  the silence of the probe (technical channel) and, since HAS-594, the household events of the sessions. Consumes
+  nothing: **no `/device` listener**, the devices are read over HTTP.
 - Uses libraries: `cholewa-commons` 2.0.0 (the error contract, the pool, the publisher, the pod-named connection, the
   required properties, Logbook in the reactive chain, the scheduler pool), `smart-home-sdk` 1.31.0 (the household
   events of the sauna), `shelly-client` 2.8.0 (`ShellyGen1Client` for the probe, `ShellyRpcClient` for the plug; its
@@ -63,7 +63,7 @@ review - the owner had Claude scaffold the service (HAS-591) and reviews it in I
   opened by the first publish.
 - **Surefire activates the `test` profile for every class** (`spring.profiles.active` in the pom); the `includes`
   match only `**/*Test.java` and `**/*IT.java` - a class named `...Tests` silently stops running.
-- **The cabin probe (HAS-592)**: `CabinProbe` polls every 30 s, one read a pass, bounded at 25 s
+- **The cabin probe (HAS-592)**: `CabinProbe` polls every 30 s, one read a pass, bounded at 29 s (25 s before HAS-594)
   (`ScheduledPass`); sensor 0 of `ext_temperature`, refused outside -55..125 C (a loose DS18B20). The last reading
   lives in memory - `GET /home/sauna` answers from it, `stale` after 3 min, `temperature` left out before the
   first read. A failed read keeps the last reading.
@@ -91,6 +91,27 @@ review - the owner had Claude scaffold the service (HAS-591) and reviews it in I
   `REGISTRY_UNAVAILABLE` 503 (wire contract, `SaunaErrorTest`). The member is checked to exist only, never by role
   (owner, 2026-11-27). `HouseholdProfilesClient` / `HouseholdMembers` are **the fourth copy** (appliance, gate, media) -
   the commons rule says more than three; noted, not moved in this task.
+- **The household told (HAS-594)**: after every reading, in a turn of `SerialLane` of its own bounded at 6 s
+  (`SessionTracker.TELL_LIMIT`), `SessionRules.due` says what is still to be told of the open session, in order and none
+  after one the broker did not confirm - `sauna started`, then `sauna ready`, or `sauna heating stalled` while heating
+  and not ready with no new maximum for `sauna.session.stalled-after` (20 min, counted like the abandoned rule; bounds 5
+  min..3 h and shorter than `abandoned-after`, pinned by `SessionPropertiesTest`). Each once a session:
+  `HouseholdNotifier` (a copy of the one of heating-service - two copies, publish cut off after 3 s, never fails)
+  answers true only on the confirm of the broker; then the session is marked told in memory and on its row
+  (`told_started` / `told_ready` / `told_stalled`, V4). The update of a row ORs the flags - never clears one - so a flag
+  whose own write failed is stored with the next change; a restart, or a failed store of the row, before that change
+  tells it again (a duplicate, never a silence). A reopened session keeps its flags. V4 added the columns with `TRUE`
+  for the rows before it (a session open at the deploy is not told late), the default `FALSE` after. `subject` `Sauna`,
+  `deviceId` 138 (the probe in the registry, `SessionTracker.PROBE_DEVICE_ID`), `room` `sauna`, `reminder` 0,
+  `temperature` the start reading for the start, else the reading that showed it, `occurredAt` the start, the readiness
+  or the reading of the stall. Replayed on the recorded cabin: exactly 28.11 started 18:32, stalled 19:35 (the plateau
+  at 63.9 C), ready 20:16; 29.11 and 07.12 started and ready, never stalled. Nothing is told for the end of a session.
+  **Accepted (owner, 2026-12-10)**: the time of a reopening is not stored, so after a restart a reopened session never
+  ready counts its stall from its old peak - a session ended by hand or abandoned, relit, not ready, and the pod
+  restarted over 20 min after that peak may be told stalled at once (the abandoned rule has the same gap since HAS-593).
+  Do not re-raise.
 - A migration is rehearsed against a throwaway PostgreSQL in Docker that speaks SSL, never by a local run against
   production - done for V1 (HAS-591) and V2 (HAS-592: the 0.1.0 image applied V1, the new build V2 as a non-owner after
-  the grant, over TLS; a second start migrated nothing).
+  the grant, over TLS; a second start migrated nothing) and V4 (HAS-594: the 0.3.0 image applied V1-V3, an open row
+  inserted, the new build V4 as a non-owner - the row read back told, the defaults FALSE after, R2DBC over TLSv1.3; a
+  second start migrated nothing).

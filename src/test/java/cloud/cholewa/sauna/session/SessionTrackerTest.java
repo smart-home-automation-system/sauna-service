@@ -4,14 +4,19 @@ import ch.qos.logback.classic.Level;
 import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
+import cloud.cholewa.home.model.HouseholdEvent;
+import cloud.cholewa.home.model.HouseholdNotification;
+import cloud.cholewa.home.model.RoomName;
 import cloud.cholewa.sauna.MovableClock;
 import cloud.cholewa.sauna.config.SessionProperties;
 import cloud.cholewa.sauna.error.NoSessionException;
+import cloud.cholewa.sauna.household.HouseholdNotifier;
 import cloud.cholewa.sauna.probe.CabinReading;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.slf4j.LoggerFactory;
@@ -22,26 +27,34 @@ import reactor.test.StepVerifier;
 import java.math.BigDecimal;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 //The sessions as they happen (HAS-593): read back once from the database, a change kept only once it is stored, what is
-//known forgotten after a failed store and read back, the end by hand; the rules themselves are SessionRulesTest
+//known forgotten after a failed store and read back, the end by hand, and what the household is told (HAS-594); the
+//rules themselves are SessionRulesTest
 @ExtendWith(MockitoExtension.class)
 class SessionTrackerTest {
 
     private static final Instant EVENING = Instant.parse("2026-12-10T17:00:00Z");
     private static final SessionProperties PROPERTIES = new SessionProperties(new BigDecimal("3"), Duration.ofMinutes(10),
-        new BigDecimal("65"), new BigDecimal("62"), Duration.ofMinutes(10), Duration.ofMinutes(90), new BigDecimal("50"));
+        new BigDecimal("65"), new BigDecimal("62"), Duration.ofMinutes(10), Duration.ofMinutes(90),
+        Duration.ofMinutes(20), new BigDecimal("50"));
 
     @Mock
     private SessionRepository repository;
+
+    @Mock
+    private HouseholdNotifier notifier;
 
     private final MovableClock clock = new MovableClock(EVENING);
     private final ListAppender<ILoggingEvent> logs = new ListAppender<>();
@@ -50,7 +63,9 @@ class SessionTrackerTest {
 
     @BeforeEach
     void setUp() {
-        sut = new SessionTracker(new SessionRules(PROPERTIES), repository, PROPERTIES, clock);
+        sut = new SessionTracker(new SessionRules(PROPERTIES), repository, PROPERTIES, notifier, clock);
+        //the broker does not confirm unless a test says so: nothing is marked told
+        lenient().when(notifier.tell(any())).thenReturn(Mono.just(false));
         logs.start();
         ((Logger) LoggerFactory.getLogger(SessionTracker.class)).addAppender(logs);
     }
@@ -167,6 +182,132 @@ class SessionTrackerTest {
         sut.end(EndedBy.DASHBOARD).as(StepVerifier::create).verifyError(NoSessionException.class);
 
         verify(repository, never()).save(any());
+    }
+
+    //HAS-594: the start told once the broker confirmed it, the flag stored on the row; the next reading tells nothing
+    @Test
+    void should_tell_the_start_once_and_store_that_it_was_told() {
+        idleDatabase();
+        when(repository.save(any()))
+            .thenAnswer(invocation -> Mono.just(invocation.<SaunaSession>getArgument(0).withId(9L)));
+        final ArgumentCaptor<HouseholdNotification> told = ArgumentCaptor.forClass(HouseholdNotification.class);
+        when(notifier.tell(told.capture())).thenReturn(Mono.just(true));
+
+        sut.observe(reading(0, "20.00")).as(StepVerifier::create).verifyComplete();
+        sut.observe(reading(1, "23.00")).as(StepVerifier::create).verifyComplete();
+        sut.observe(reading(2, "24.00")).as(StepVerifier::create).verifyComplete();
+
+        final SaunaSession started = SaunaSession.started(reading(1, "23.00")).withId(9L);
+        assertThat(told.getAllValues()).singleElement().satisfies(notification -> {
+            assertThat(notification.getEvent()).isEqualTo(HouseholdEvent.SAUNA_STARTED);
+            assertThat(notification.getSubject()).isEqualTo("Sauna");
+            assertThat(notification.getDeviceId()).isEqualTo(138L);
+            assertThat(notification.getRoom()).isEqualTo(RoomName.SAUNA);
+            assertThat(notification.getReminder()).isZero();
+            assertThat(notification.getTemperature()).isEqualTo(23.0);
+            //18:01 in the house
+            assertThat(notification.getOccurredAt()).isEqualTo(LocalDateTime.of(2026, 12, 10, 18, 1));
+        });
+        verify(repository).save(started.toldOf(Notice.STARTED));
+        assertThat(sut.open()).hasValueSatisfying(open -> assertThat(open.told()).containsExactly(Notice.STARTED));
+    }
+
+    //a message the broker did not confirm is not marked: tried again with the next reading
+    @Test
+    void should_tell_again_with_the_next_reading_what_the_broker_did_not_confirm() {
+        idleDatabase();
+        when(repository.save(any()))
+            .thenAnswer(invocation -> Mono.just(invocation.<SaunaSession>getArgument(0).withId(9L)));
+        when(notifier.tell(any())).thenReturn(Mono.just(false), Mono.just(true));
+
+        sut.observe(reading(0, "20.00")).as(StepVerifier::create).verifyComplete();
+        sut.observe(reading(1, "23.00")).as(StepVerifier::create).verifyComplete();
+        assertThat(sut.open()).hasValueSatisfying(open -> assertThat(open.told()).isEmpty());
+
+        sut.observe(reading(2, "23.00")).as(StepVerifier::create).verifyComplete();
+
+        verify(notifier, times(2)).tell(any());
+        assertThat(sut.open()).hasValueSatisfying(open -> assertThat(open.told()).containsExactly(Notice.STARTED));
+    }
+
+    //a start the broker did not confirm: its readiness waits for it - never ready before started
+    @Test
+    void should_tell_nothing_after_a_message_the_broker_did_not_confirm() {
+        final SaunaSession open = new SaunaSession(5L, EVENING.minusSeconds(3600), new BigDecimal("2.31"),
+            EVENING.minusSeconds(1800), new BigDecimal("90.00"), EVENING.minusSeconds(600), null, null);
+        when(repository.open()).thenReturn(Mono.just(open));
+        when(repository.readingsSince(any())).thenReturn(Flux.empty());
+        final ArgumentCaptor<HouseholdNotification> told = ArgumentCaptor.forClass(HouseholdNotification.class);
+        when(notifier.tell(told.capture())).thenReturn(Mono.just(false));
+
+        sut.observe(reading(0, "85.00")).as(StepVerifier::create).verifyComplete();
+
+        assertThat(told.getAllValues()).extracting(HouseholdNotification::getEvent)
+            .containsExactly(HouseholdEvent.SAUNA_STARTED);
+        verify(repository, never()).save(any());
+    }
+
+    //no new maximum for 20 min while heating: told with the reading that showed the stall
+    @Test
+    void should_tell_a_stall_with_the_reading_that_showed_it() {
+        final SaunaSession open = new SaunaSession(5L, EVENING.minusSeconds(3600), new BigDecimal("2.31"), null,
+            new BigDecimal("40.00"), EVENING.minus(Duration.ofMinutes(25)), null, null, Set.of(Notice.STARTED));
+        when(repository.open()).thenReturn(Mono.just(open));
+        when(repository.readingsSince(any())).thenReturn(Flux.empty());
+        when(repository.save(any())).thenAnswer(invocation -> Mono.just(invocation.getArgument(0)));
+        final ArgumentCaptor<HouseholdNotification> told = ArgumentCaptor.forClass(HouseholdNotification.class);
+        when(notifier.tell(told.capture())).thenReturn(Mono.just(true));
+
+        sut.observe(reading(0, "39.50")).as(StepVerifier::create).verifyComplete();
+
+        assertThat(told.getAllValues()).singleElement().satisfies(notification -> {
+            assertThat(notification.getEvent()).isEqualTo(HouseholdEvent.SAUNA_HEATING_STALLED);
+            assertThat(notification.getTemperature()).isEqualTo(39.5);
+            //18:00 in the house
+            assertThat(notification.getOccurredAt()).isEqualTo(LocalDateTime.of(2026, 12, 10, 18, 0));
+        });
+        verify(repository).save(open.toldOf(Notice.STALLED));
+    }
+
+    //after a restart: what the row says was told is never told again
+    @Test
+    void should_tell_nothing_the_row_says_was_told() {
+        final SaunaSession open = new SaunaSession(5L, EVENING.minusSeconds(3600), new BigDecimal("2.31"),
+            EVENING.minusSeconds(1800), new BigDecimal("90.00"), EVENING.minusSeconds(600), null, null,
+            Set.of(Notice.STARTED, Notice.READY));
+        when(repository.open()).thenReturn(Mono.just(open));
+        when(repository.readingsSince(any())).thenReturn(Flux.empty());
+
+        sut.observe(reading(0, "85.00")).as(StepVerifier::create).verifyComplete();
+
+        verify(notifier, never()).tell(any());
+    }
+
+    //told all the same: kept as told in memory, never told twice by this pod, the flag written with the next change
+    @Test
+    void should_keep_a_told_message_whose_flag_was_not_stored() {
+        final SaunaSession open = new SaunaSession(5L, EVENING.minusSeconds(600), new BigDecimal("2.31"), null,
+            new BigDecimal("40.00"), EVENING.minusSeconds(60), null, null, Set.of(Notice.STARTED));
+        when(repository.open()).thenReturn(Mono.just(open));
+        when(repository.readingsSince(any())).thenReturn(Flux.empty());
+        //the readiness stored, the flag not, the next peak stored
+        when(repository.save(any())).thenAnswer(invocation -> Mono.just(invocation.getArgument(0)))
+            .thenReturn(Mono.error(new IllegalStateException("connection lost")))
+            .thenAnswer(invocation -> Mono.just(invocation.getArgument(0)));
+        when(notifier.tell(any())).thenReturn(Mono.just(true));
+
+        sut.observe(reading(0, "66.00")).as(StepVerifier::create).verifyComplete();
+
+        assertThat(warnings()).contains("The household was told sauna ready of the session of the sauna, its flag is "
+            + "stored with the next change: java.lang.IllegalStateException: connection lost");
+        assertThat(sut.open()).hasValueSatisfying(known -> assertThat(known.told())
+            .containsExactlyInAnyOrder(Notice.STARTED, Notice.READY));
+
+        sut.observe(reading(1, "67.00")).as(StepVerifier::create).verifyComplete();
+
+        verify(notifier, times(1)).tell(any());
+        verify(repository).save(open.readyAt(reading(0, "66.00").at()).withPeak(reading(1, "67.00"))
+            .toldOf(Notice.READY));
     }
 
     private void idleDatabase() {

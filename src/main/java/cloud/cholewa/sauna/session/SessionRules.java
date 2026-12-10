@@ -25,6 +25,7 @@ import java.util.List;
  *     the cabin has not fallen below rearm-below since, a rise of the start rule reopens that same session - the cabin
  *     is still hot - and below it a rise is a new session. An end by cooling is never reopened.</li>
  * </ul>
+ * What the household is still to be told of the open session (HAS-594) is {@link #due(Tracking, Instant)}.
  */
 @Component
 @RequiredArgsConstructor
@@ -47,6 +48,29 @@ public class SessionRules {
         final SaunaSession session = rearmable != null ? rearmable.reopened() : SaunaSession.started(reading);
         final Step step = progress(new Tracking(recent, session, null, reading.at(), null), reading);
         return step.changed() != null ? step : new Step(step.next(), session);
+    }
+
+    //what the household is still to be told of the open session at this time, in the order it is told (HAS-594): the
+    //start; then ready, or - heating and not ready - a stall once no new maximum came for stalled-after (counted, like
+    //the abandoned rule, from a reopening when later - after a restart from the peak alone, the time of a reopening is
+    //not stored; accepted). Each once a session: what was told is left out
+    List<Notice> due(final Tracking tracking, final Instant at) {
+        final SaunaSession open = tracking.open();
+        if (open == null) {
+            return List.of();
+        }
+        final List<Notice> due = new ArrayList<>();
+        if (!open.wasTold(Notice.STARTED)) {
+            due.add(Notice.STARTED);
+        }
+        if (open.isReady() && !open.wasTold(Notice.READY)) {
+            due.add(Notice.READY);
+        }
+        if (!open.isReady() && !open.wasTold(Notice.STALLED)
+            && lasted(laterOf(tracking.quietSince(), open.peakAt()), at, properties.stalledAfter())) {
+            due.add(Notice.STALLED);
+        }
+        return List.copyOf(due);
     }
 
     //the open session closed now by something outside the cabin; an empty step (no change) without an open session
