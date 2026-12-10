@@ -115,7 +115,7 @@ class PreheatReplayTest {
         private Preheat preheat;
 
         private PlugReading reading(final Instant at) {
-            return new PlugReading(true, on, on ? new BigDecimal("1845.2") : new BigDecimal("0.0"), safetyOffAt, at);
+            return new PlugReading(true, on, new BigDecimal(on ? "1845.2" : "0.0"), safetyOffAt, at);
         }
 
         private void timerAt(final Instant at, final List<String> events) {

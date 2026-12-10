@@ -186,7 +186,7 @@ class PreheatAutomationTest {
 
     //a command by hand overrides an on of the automation still waiting for its confirmation
     @Test
-    void should_not_send_an_on_again_over_an_off_by_hand() throws InterruptedException {
+    void should_not_send_an_on_again_over_an_off_by_hand() {
         final PreheatControl sut = control(true);
         when(sessions.open()).thenReturn(Optional.of(session()));
         when(repository.open()).thenReturn(Mono.empty());
