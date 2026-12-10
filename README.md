@@ -40,10 +40,19 @@ Today it reads the cabin probe and keeps its history (HAS-592):
   deleted every night.
 - The probe silent for 10 min is one alert on the technical channel, its return one info.
 
+and detects the sessions (HAS-593):
+
+- A session starts with a rise of 3 C within 10 min, is ready at the first reading above 65 C and ends after 10 min
+  below 62 C without a break; one never ready ends after 90 min without a new maximum. Each session is a row of
+  `sauna_session` (start, ready, peak, end and its cause), changed only once stored.
+- The household may end the open session from the dashboard; while the cabin is still at 50 C or more a new rise
+  reopens that same session. The member is checked against the household profiles of `database-service`.
+
 - Its own database `home-automation-sauna` (pool 2), migrated by Flyway - V1 an empty baseline, V2 the table
-  `cabin_temperature`.
+  `cabin_temperature`, V3 the table `sauna_session`.
 - One broker connection, to the virtual host `/notification`, for the `NotificationPublisher` of `cholewa-commons` (the
   technical channel and the household events); nothing is consumed - the devices are read over HTTP.
+- Calls `database-service` for the household profiles (the end of a session by hand).
 - Base path `/home/sauna`; routed by `api-gateway-service` from HAS-597.
 - Spring Boot 4.2.0, Java 21; `cholewa-commons` 2.0.0, `smart-home-sdk` 1.31.0, `shelly-client` 2.8.0.
 
@@ -53,8 +62,11 @@ Base path `/home/sauna`. The date-times are wall-clock time of the house.
 
 | Method | Path | Description |
 |---|---|---|
-| GET | `/home/sauna` | The cabin now: `temperature` (C) and `measuredAt` of the last reading - left out while there is none - and `stale` (no reading for 3 min, or none at all). |
+| GET | `/home/sauna` | The cabin now: `temperature` (C) and `measuredAt` of the last reading - left out while there is none - and `stale` (no reading for 3 min, or none at all); `session` while one is open - `state` (`heating` / `ready`), `startedAt`, `readyAt`, `peak`. |
 | GET | `/home/sauna/temperature/history?from=&to=` | The cabin temperature over `[from, to)` (`yyyy-MM-ddTHH:mm:ss`, at most 31 days) in buckets of `bucketSeconds` - 60 up to 12 h, 300 up to 2 days, 1800 up to 8 days, 7200 beyond: `points` of `at`, `avg`, `min`, `max`, one per bucket holding a stored reading. 400 `INVALID_RANGE` for a range it does not answer. |
+| POST | `/home/sauna/session/end?source=dashboard&member=` | Ends the open session now, for a named member of the household: 202; 409 `NO_SESSION` without an open session, 400 `UNKNOWN_MEMBER`, 503 `REGISTRY_UNAVAILABLE` when the profiles cannot be read. |
+| GET | `/home/sauna/sessions?from=&to=` | The sessions started within `[from, to)` (at most 366 days): `startedAt`, `startTemperature`, `readyAt`, `peak`, `peakAt`, `endedAt`, `endedBy` (`dashboard`, `lights`, `door`, `cooled`, `abandoned`) - what is not known yet left out. 400 `INVALID_RANGE`. |
+| GET | `/home/sauna/statistics` | Per month and in total: `sessions`, `averageSecondsToReady`, `averageSeconds`, `averagePeak`, `highestPeak`. |
 
 ## Run locally
 
@@ -73,7 +85,7 @@ and publishes into the `dev` queues.
 mvn verify
 ```
 
-JDK 21 and a running Docker: the repository test of `cabin_temperature` runs against a PostgreSQL in a container
+JDK 21 and a running Docker: the repository tests of `cabin_temperature` and `sauna_session` run against a PostgreSQL in a container
 (Testcontainers).
 
 ## Release

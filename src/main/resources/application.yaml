@@ -64,6 +64,27 @@ sauna:
   history:
     # the rows of cabin_temperature older than this are deleted every night at 03:40; a bare number is days, 31 to 3650
     retention: 365d
+  # the rules that read a session from the cabin temperature (HAS-593) - from the sessions of 28.11, 29.11 and 7.12 and
+  # the idle days since 2026-11-02; a bare number of a duration is minutes
+  session:
+    # a rise of this much (C) within start-within starts a session; an idle day never rose by more than 1.5 C
+    start-rise: 3
+    start-within: 10m
+    # the first reading above this (C) makes the session ready
+    ready-above: 65
+    # after ready, below end-below (C) for end-after without a break ends the session by cooling; the door dips of 29.11
+    # (3 min below 62 C) stay shorter
+    end-below: 62
+    end-after: 10m
+    # a session never ready ends after this long without a new maximum
+    abandoned-after: 90m
+    # after an end other than by cooling, a rise reopens the same session while the cabin has not fallen below this (C)
+    rearm-below: 50
+
+internal:
+  service:
+    # the household profiles: the member who presses a button of the Sauna view is a member of the household (HAS-593)
+    database: http://database-service:6200
 
 server:
   port: 6200
@@ -129,6 +150,10 @@ spring:
     # a run on a workstation starts without the variable; it takes the real password only to publish a notification
     password: ${rabbitmq-password:dummyPassword}
 
+internal:
+  service:
+    database: http://localhost:6005
+
 server:
   port: 6019
 management:
@@ -169,6 +194,10 @@ database:
 sauna:
   probe:
     address: localhost:1
+
+internal:
+  service:
+    database: http://localhost:1
 
 logbook:
   format:

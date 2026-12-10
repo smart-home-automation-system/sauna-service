@@ -3,6 +3,7 @@ package cloud.cholewa.sauna.probe;
 import cloud.cholewa.commons.scheduling.ScheduledPass;
 import cloud.cholewa.sauna.config.ProbeProperties;
 import cloud.cholewa.sauna.history.CabinTemperatureRecorder;
+import cloud.cholewa.sauna.session.SessionTracker;
 import cloud.cholewa.shelly.http.ShellyGen1Client;
 import cloud.cholewa.shelly.model.ExternalTemperatureValue;
 import cloud.cholewa.shelly.model.Gen1DeviceStatus;
@@ -21,16 +22,18 @@ import java.util.concurrent.atomic.AtomicReference;
 /**
  * The probe of the cabin (HAS-592): the DS18B20 of the Shelly 1 with the add-on (registry 138), a Gen1 device that can
  * only be polled. Every 30 s its {@code /status}, sensor 0 of {@code ext_temperature}: the reading of the cabin, kept
- * here for the API and the rules to come (HAS-593), handed to the history and to the silence monitor. A failed read - no
- * answer, or an answer without a temperature in the range of a DS18B20 - keeps the last reading. One read a pass, so
- * the pass is the unit the silence is judged by (HAS-109); the history and the notice never fail it, and the whole pass
- * is bounded at {@link #LIMIT}, below the delay.
+ * here for the API, handed to the history, to the rules of the sessions (HAS-593) and to the silence monitor. A failed
+ * read - no answer, or an answer without a temperature in the range of a DS18B20 - keeps the last reading. One read a
+ * pass, so
+ * the pass is the unit the silence is judged by (HAS-109); the history, the sessions and the notice never fail it, and
+ * the whole pass is bounded at {@link #LIMIT}, below the delay.
  */
 @Component
 @RequiredArgsConstructor
 public class CabinProbe {
 
-    //a read (connect 3 s and answer 5 s at most - shelly.client), a store (5 s) and a notice (10 s)
+    //a read (connect 3 s and answer 5 s at most - shelly.client), the store and the sessions side by side (5 s each) and
+    //a notice (10 s)
     static final Duration LIMIT = Duration.ofSeconds(25);
 
     private static final String FIRST_SENSOR = "0";
@@ -41,6 +44,7 @@ public class CabinProbe {
     private final ShellyGen1Client shellyGen1Client;
     private final ProbeProperties properties;
     private final CabinTemperatureRecorder recorder;
+    private final SessionTracker sessions;
     private final ProbeSilenceMonitor monitor;
     private final Clock clock;
 
@@ -80,7 +84,7 @@ public class CabinProbe {
     private Mono<Void> accepted(final CabinReading reading) {
         last.set(reading);
         monitor.answered(reading.at());
-        return recorder.store(reading);
+        return Mono.when(recorder.store(reading), sessions.observe(reading));
     }
 
     private Mono<Void> failed(final Throwable failure) {

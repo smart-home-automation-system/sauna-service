@@ -45,7 +45,7 @@ class SaunaControllerTest {
     @Test
     void should_answer_the_temperature_of_the_cabin() {
         when(saunaService.state()).thenReturn(Mono.just(
-            new SaunaReply(new BigDecimal("64.13"), LocalDateTime.of(2026, 12, 9, 20, 0, 15), false)));
+            new SaunaReply(new BigDecimal("64.13"), LocalDateTime.of(2026, 12, 9, 20, 0, 15), false, null)));
 
         webTestClient.get().uri("/")
             .exchange()
@@ -58,13 +58,29 @@ class SaunaControllerTest {
     //a value not known is left out, never sent as a default
     @Test
     void should_leave_out_what_is_not_known() {
-        when(saunaService.state()).thenReturn(Mono.just(new SaunaReply(null, null, true)));
+        when(saunaService.state()).thenReturn(Mono.just(new SaunaReply(null, null, true, null)));
 
         webTestClient.get().uri("/")
             .exchange()
             .expectStatus().isOk()
             .expectBody().json("""
                 {"stale": true}
+                """, true);
+    }
+
+    //HAS-593: the open session, readyAt left out while heating
+    @Test
+    void should_answer_the_open_session() {
+        when(saunaService.state()).thenReturn(Mono.just(new SaunaReply(new BigDecimal("41.00"),
+            LocalDateTime.of(2026, 12, 9, 20, 0, 15), false, new SaunaReply.Session("heating",
+            LocalDateTime.of(2026, 12, 9, 19, 22, 43), null, new BigDecimal("41.25")))));
+
+        webTestClient.get().uri("/")
+            .exchange()
+            .expectStatus().isOk()
+            .expectBody().json("""
+                {"temperature": 41.00, "measuredAt": "2026-12-09T20:00:15", "stale": false,
+                 "session": {"state": "heating", "startedAt": "2026-12-09T19:22:43", "peak": 41.25}}
                 """, true);
     }
 

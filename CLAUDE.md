@@ -17,9 +17,9 @@ review - the owner had Claude scaffold the service (HAS-591) and reviews it in I
 ## Role in the system
 
 - Is called by: through `api-gateway-service` (`/home/sauna/**`, from HAS-597) - the dashboard.
-- Calls: the probe of the cabin over HTTP on the LAN (since HAS-592; `ShellyGen1Client`, `GET /status` every 30 s). To
-  come: the preheat plug (HAS-595) on the LAN over HTTP,
-  `database-service` for the household profiles, `energy-service` for the load shedding (HAS-596), `light-service` for
+- Calls: the probe of the cabin over HTTP on the LAN (since HAS-592; `ShellyGen1Client`, `GET /status` every 30 s);
+  `database-service` for the household profiles (since HAS-593, `GET /home/household/profiles` - the member who ends a
+  session by hand). To come: the preheat plug (HAS-595) on the LAN over HTTP, `energy-service` for the load shedding (HAS-596), `light-service` for
   the lights (HAS-606).
 - Publishes to: the headers exchange `notification` on `/notification` (`NotificationPublisher` of `cholewa-commons`) -
   nothing yet; the household events from HAS-594. Consumes nothing: **no `/device` listener**, the devices are read over
@@ -75,6 +75,22 @@ review - the owner had Claude scaffold the service (HAS-591) and reviews it in I
 - **The silence of the probe** (`ProbeSilenceMonitor`): judged by whole passes; one alert after 10 min of failed
   passes, one info on the return, a silence whose alert never got through told with its return; the notice is bounded
   at 10 s and swallowed. Its state is in memory: a restart mid-silence tells it again.
+- **The sessions (HAS-593)**: `SessionRules` (pure) decides, `SessionTracker` follows every accepted reading of the
+  probe (bounded at 5 s, never fails the pass, run beside the history store) and the end by hand, one at a time through
+  `SerialLane`. Rules `sauna.session.*` (minutes when bare, bounds and `rearm-below < end-below < ready-above` pinned by
+  `SessionPropertiesTest`): start = a rise of 3 C within 10 min of readings **since the last end**; ready = first
+  reading above 65 C; cooled = 10 min below 62 C without a break after ready; abandoned = never ready, 90 min without a
+  new maximum (counted from a reopening when later); an end from outside (`dashboard`, later `lights` / `door`) closes
+  now and, while the cabin stays at 50 C or more, a rise reopens the **same** row; a cooled session is never reopened.
+  `ended_at` of cooled / abandoned is the time of the decision - after a pod down through the cooling, 10 min after its
+  restart (accepted). Memory changes only after a store; after a failed, timed-out or cancelled write it is forgotten
+  and read back from the database (open row, reopenable row, the readings since the last end). `sauna_session` (V3)
+  holds at most one open row (a partial unique index); a new peak is an UPDATE (a few dozen an evening). Validated
+  against the history of heating-service (`src/test/resources/sessions`, 2026-11-02..12-09): exactly the three real
+  sessions (28.11, 29.11, 07.12), nothing on the idle days. Codes `NO_SESSION` 409, `UNKNOWN_MEMBER` 400,
+  `REGISTRY_UNAVAILABLE` 503 (wire contract, `SaunaErrorTest`). The member is checked to exist only, never by role
+  (owner, 2026-11-27). `HouseholdProfilesClient` / `HouseholdMembers` are **the fourth copy** (appliance, gate, media) -
+  the commons rule says more than three; noted, not moved in this task.
 - A migration is rehearsed against a throwaway PostgreSQL in Docker that speaks SSL, never by a local run against
   production - done for V1 (HAS-591) and V2 (HAS-592: the 0.1.0 image applied V1, the new build V2 as a non-owner after
   the grant, over TLS; a second start migrated nothing).
