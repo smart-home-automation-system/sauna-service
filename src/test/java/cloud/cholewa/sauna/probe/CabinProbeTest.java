@@ -84,21 +84,21 @@ class CabinProbeTest {
     //sensor 0 of ext_temperature, to two decimals, with the time the service read it; handed to the history
     @Test
     void should_keep_and_store_the_temperature_of_the_add_on() throws InterruptedException {
-        when(recorder.record(any())).thenReturn(Mono.empty());
+        when(recorder.store(any())).thenReturn(Mono.empty());
         answers(64.125);
 
         sut.pass().as(StepVerifier::create).verifyComplete();
 
         final CabinReading expected = new CabinReading(new BigDecimal("64.13"), START);
         assertThat(sut.last()).contains(expected);
-        verify(recorder).record(expected);
+        verify(recorder).store(expected);
         assertThat(probe.takeRequest().getUrl().encodedPath()).isEqualTo("/status");
     }
 
     //the DS18B20 came loose: the device answers without a temperature, and the last reading holds
     @Test
     void should_keep_the_last_reading_when_the_add_on_has_no_temperature() {
-        when(recorder.record(any())).thenReturn(Mono.empty());
+        when(recorder.store(any())).thenReturn(Mono.empty());
         answers(21.5);
         sut.pass().as(StepVerifier::create).verifyComplete();
         clock.advance(Duration.ofSeconds(30));
@@ -126,7 +126,7 @@ class CabinProbeTest {
 
     @Test
     void should_take_the_bounds_of_the_range_of_the_sensor() {
-        when(recorder.record(any())).thenReturn(Mono.empty());
+        when(recorder.store(any())).thenReturn(Mono.empty());
         answers(125.0);
 
         sut.pass().as(StepVerifier::create).verifyComplete();
@@ -140,7 +140,7 @@ class CabinProbeTest {
     void should_alert_once_when_the_probe_is_silent_for_ten_minutes_and_tell_its_return() {
         when(notificationPublisher.publishAlert(anyString())).thenReturn(Mono.empty());
         when(notificationPublisher.publishInfo(anyString())).thenReturn(Mono.empty());
-        when(recorder.record(any())).thenReturn(Mono.empty());
+        when(recorder.store(any())).thenReturn(Mono.empty());
 
         for (int pass = 0; pass < 20; pass++) {
             failingPass();
@@ -170,7 +170,7 @@ class CabinProbeTest {
 
     //a device that does not answer at all: the same silence as a 500
     @Test
-    void should_count_a_device_that_does_not_answer_as_a_failed_read() throws IOException {
+    void should_count_a_device_that_does_not_answer_as_a_failed_read() {
         probe.close();
 
         sut.pass().as(StepVerifier::create).verifyComplete();

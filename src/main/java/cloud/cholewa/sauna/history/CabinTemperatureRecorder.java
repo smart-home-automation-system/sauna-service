@@ -41,7 +41,7 @@ public class CabinTemperatureRecorder {
     private final AtomicBoolean failing = new AtomicBoolean();
 
     //deferred by Mono.just: the reading is the one of this pass
-    public Mono<Void> record(final CabinReading reading) {
+    public Mono<Void> store(final CabinReading reading) {
         return Mono.just(reading)
             .filter(this::due)
             .flatMap(this::insert)

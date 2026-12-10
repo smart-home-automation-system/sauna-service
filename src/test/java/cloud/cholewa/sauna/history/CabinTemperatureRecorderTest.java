@@ -59,7 +59,7 @@ class CabinTemperatureRecorderTest {
     void should_store_the_first_reading_with_the_local_time() {
         when(repository.insert(any(), any())).thenReturn(Mono.empty());
 
-        sut.record(reading("21.50")).as(StepVerifier::create).verifyComplete();
+        sut.store(reading("21.50")).as(StepVerifier::create).verifyComplete();
 
         verify(repository).insert(new BigDecimal("21.50"), LocalDateTime.of(2026, 12, 9, 20, 0));
     }
@@ -68,11 +68,11 @@ class CabinTemperatureRecorderTest {
     void should_store_a_change_of_two_tenths_or_more_up_and_down() {
         when(repository.insert(any(), any())).thenReturn(Mono.empty());
 
-        record("21.50");
-        record("21.69");
-        record("21.70");
-        record("21.51");
-        record("21.50");
+        store("21.50");
+        store("21.69");
+        store("21.70");
+        store("21.51");
+        store("21.50");
 
         verify(repository).insert(new BigDecimal("21.50"), LocalDateTime.of(2026, 12, 9, 20, 0));
         verify(repository).insert(new BigDecimal("21.70"), LocalDateTime.of(2026, 12, 9, 20, 2));
@@ -84,12 +84,12 @@ class CabinTemperatureRecorderTest {
     @Test
     void should_store_the_same_temperature_again_after_ten_minutes() {
         when(repository.insert(any(), any())).thenReturn(Mono.empty());
-        sut.record(reading("21.50")).as(StepVerifier::create).verifyComplete();
+        sut.store(reading("21.50")).as(StepVerifier::create).verifyComplete();
 
         clock.advance(Duration.ofMinutes(9).plusSeconds(59));
-        sut.record(reading("21.50")).as(StepVerifier::create).verifyComplete();
+        sut.store(reading("21.50")).as(StepVerifier::create).verifyComplete();
         clock.advance(Duration.ofSeconds(1));
-        sut.record(reading("21.50")).as(StepVerifier::create).verifyComplete();
+        sut.store(reading("21.50")).as(StepVerifier::create).verifyComplete();
 
         verify(repository, times(2)).insert(any(), any());
     }
@@ -102,9 +102,9 @@ class CabinTemperatureRecorderTest {
             .thenReturn(Mono.error(new IllegalStateException("database down")))
             .thenReturn(Mono.empty());
 
-        record("21.50");
-        record("21.50");
-        record("21.50");
+        store("21.50");
+        store("21.50");
+        store("21.50");
 
         verify(repository, times(3)).insert(any(), any());
         assertThat(logs.list).filteredOn(event -> event.getLevel() == Level.WARN)
@@ -124,10 +124,10 @@ class CabinTemperatureRecorderTest {
             .thenReturn(Mono.error(new IllegalStateException("database down")))
             .thenReturn(Mono.empty());
 
-        record("60.00");
-        record("60.30");
-        record("60.10");
-        record("60.10");
+        store("60.00");
+        store("60.30");
+        store("60.10");
+        store("60.10");
 
         verify(repository).insert(new BigDecimal("60.00"), LocalDateTime.of(2026, 12, 9, 20, 0));
         verify(repository).insert(new BigDecimal("60.30"), LocalDateTime.of(2026, 12, 9, 20, 1));
@@ -140,15 +140,15 @@ class CabinTemperatureRecorderTest {
     void should_never_stall_the_pass_on_a_store_that_hangs() {
         when(repository.insert(any(), any())).thenReturn(Mono.never());
 
-        StepVerifier.withVirtualTime(() -> sut.record(reading("21.50")))
+        StepVerifier.withVirtualTime(() -> sut.store(reading("21.50")))
             .thenAwait(CabinTemperatureRecorder.LIMIT)
             .verifyComplete();
 
         assertThat(logs.list).filteredOn(event -> event.getLevel() == Level.WARN).hasSize(1);
     }
 
-    private void record(final String celsius) {
-        sut.record(reading(celsius)).as(StepVerifier::create).verifyComplete();
+    private void store(final String celsius) {
+        sut.store(reading(celsius)).as(StepVerifier::create).verifyComplete();
         clock.advance(Duration.ofMinutes(1));
     }
 

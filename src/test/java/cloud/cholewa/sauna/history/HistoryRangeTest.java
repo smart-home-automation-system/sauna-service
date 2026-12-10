@@ -40,7 +40,9 @@ class HistoryRangeTest {
 
     @Test
     void should_refuse_a_range_longer_than_thirty_one_days() {
-        assertThatThrownBy(() -> new HistoryRange(FROM, FROM.plusDays(31).plusSeconds(1)))
+        final LocalDateTime to = FROM.plusDays(31).plusSeconds(1);
+
+        assertThatThrownBy(() -> new HistoryRange(FROM, to))
             .isInstanceOf(InvalidRangeException.class)
             .hasMessage("The range must not be longer than 31 days");
     }

@@ -80,7 +80,7 @@ public class CabinProbe {
     private Mono<Void> accepted(final CabinReading reading) {
         last.set(reading);
         monitor.answered(reading.at());
-        return recorder.record(reading);
+        return recorder.store(reading);
     }
 
     private Mono<Void> failed(final Throwable failure) {
