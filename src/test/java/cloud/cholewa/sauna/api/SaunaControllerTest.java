@@ -45,7 +45,7 @@ class SaunaControllerTest {
     @Test
     void should_answer_the_temperature_of_the_cabin() {
         when(saunaService.state()).thenReturn(Mono.just(
-            new SaunaReply(new BigDecimal("64.13"), LocalDateTime.of(2026, 12, 9, 20, 0, 15), false, null)));
+            new SaunaReply(new BigDecimal("64.13"), LocalDateTime.of(2026, 12, 9, 20, 0, 15), false, null, null)));
 
         webTestClient.get().uri("/")
             .exchange()
@@ -58,7 +58,7 @@ class SaunaControllerTest {
     //a value not known is left out, never sent as a default
     @Test
     void should_leave_out_what_is_not_known() {
-        when(saunaService.state()).thenReturn(Mono.just(new SaunaReply(null, null, true, null)));
+        when(saunaService.state()).thenReturn(Mono.just(new SaunaReply(null, null, true, null, null)));
 
         webTestClient.get().uri("/")
             .exchange()
@@ -73,7 +73,7 @@ class SaunaControllerTest {
     void should_answer_the_open_session() {
         when(saunaService.state()).thenReturn(Mono.just(new SaunaReply(new BigDecimal("41.00"),
             LocalDateTime.of(2026, 12, 9, 20, 0, 15), false, new SaunaReply.Session("heating",
-            LocalDateTime.of(2026, 12, 9, 19, 22, 43), null, new BigDecimal("41.25")))));
+            LocalDateTime.of(2026, 12, 9, 19, 22, 43), null, new BigDecimal("41.25")), null)));
 
         webTestClient.get().uri("/")
             .exchange()
@@ -81,6 +81,36 @@ class SaunaControllerTest {
             .expectBody().json("""
                 {"temperature": 41.00, "measuredAt": "2026-12-09T20:00:15", "stale": false,
                  "session": {"state": "heating", "startedAt": "2026-12-09T19:22:43", "peak": 41.25}}
+                """, true);
+    }
+
+    //HAS-595: the preheat plug always there; what is not known is left out
+    @Test
+    void should_answer_the_preheat_plug() {
+        when(saunaService.state()).thenReturn(Mono.just(new SaunaReply(null, null, true, null,
+            new SaunaReply.Preheat(true, true, new BigDecimal("1845.2"), LocalDateTime.of(2026, 12, 9, 22, 5),
+                LocalDateTime.of(2026, 12, 9, 19, 50), "manual", LocalDateTime.of(2026, 12, 9, 21, 50)))));
+
+        webTestClient.get().uri("/")
+            .exchange()
+            .expectStatus().isOk()
+            .expectBody().json("""
+                {"stale": true,
+                 "preheat": {"reachable": true, "on": true, "power": 1845.2, "safetyOffAt": "2026-12-09T22:05:00",
+                             "since": "2026-12-09T19:50:00", "reason": "manual", "endsAt": "2026-12-09T21:50:00"}}
+                """, true);
+    }
+
+    @Test
+    void should_answer_a_plug_that_does_not_answer_as_not_reachable_only() {
+        when(saunaService.state()).thenReturn(Mono.just(new SaunaReply(null, null, true, null,
+            new SaunaReply.Preheat(false, null, null, null, null, null, null))));
+
+        webTestClient.get().uri("/")
+            .exchange()
+            .expectStatus().isOk()
+            .expectBody().json("""
+                {"stale": true, "preheat": {"reachable": false}}
                 """, true);
     }
 

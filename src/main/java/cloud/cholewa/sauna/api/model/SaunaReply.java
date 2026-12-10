@@ -12,10 +12,28 @@ import java.time.LocalDateTime;
  * {@code measuredAt} - when that reading was taken, wall-clock time of the house; left out with it.<br>
  * {@code stale} - no reading for 3 min (six polls) or none at all: the temperature is not the cabin of now.<br>
  * {@code session} - the open session (HAS-593); left out while the sauna is idle, and before the service read its
- * sessions back after a start.
+ * sessions back after a start.<br>
+ * {@code preheat} - the preheat plug of the vestibule (HAS-595); always there.
  */
 @JsonInclude(JsonInclude.Include.NON_NULL)
-public record SaunaReply(BigDecimal temperature, LocalDateTime measuredAt, boolean stale, Session session) {
+public record SaunaReply(BigDecimal temperature, LocalDateTime measuredAt, boolean stale, Session session,
+                         Preheat preheat) {
+
+    /**
+     * {@code reachable} - the plug answered its last read, within the last 2 min; false before the first read too.<br>
+     * {@code on}, {@code power} (W) - the output and the draw of that read; left out while the plug is not reachable -
+     * never read as off.<br>
+     * {@code safetyOffAt} - when the running timer of the plug switches it over (the safety timer of an on); left out
+     * while none runs or the plug is not reachable.<br>
+     * {@code since}, {@code reason} ({@code manual} / {@code session}) - the open preheat of the service; left out while
+     * none is open. A preheat stays open while the plug is off - the load shedding of energy-service may have cut it.<br>
+     * {@code endsAt} - when an open preheat by hand ends by itself (no session open); left out otherwise.<br>
+     * The times are wall-clock time of the house, to the second.
+     */
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    public record Preheat(boolean reachable, Boolean on, BigDecimal power, LocalDateTime safetyOffAt,
+                          LocalDateTime since, String reason, LocalDateTime endsAt) {
+    }
 
     /**
      * {@code state} - {@code heating} until the cabin first went above the ready threshold, then {@code ready}.<br>

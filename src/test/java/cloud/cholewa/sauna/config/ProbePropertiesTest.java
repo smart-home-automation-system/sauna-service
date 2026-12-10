@@ -37,7 +37,7 @@ class ProbePropertiesTest {
             .withInitializer(new ConfigDataApplicationContextInitializer())
             .withConfiguration(AutoConfigurations.of(RequiredPropertiesAutoConfiguration.class))
             .withPropertyValues("spring.profiles.active=home", "rabbitmq-password=publisherSecret",
-                "database-password=databaseSecret")
+                "database-password=databaseSecret", "sauna-preheat-address=192.0.2.43")
             .run(context -> assertThat(context.getStartupFailure())
                 .hasMessage("A required property has no value: sauna.probe.address (set sauna-probe-address)"));
     }

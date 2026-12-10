@@ -19,21 +19,27 @@ review - the owner had Claude scaffold the service (HAS-591) and reviews it in I
 - Is called by: through `api-gateway-service` (`/home/sauna/**`, from HAS-597) - the dashboard.
 - Calls: the probe of the cabin over HTTP on the LAN (since HAS-592; `ShellyGen1Client`, `GET /status` every 30 s);
   `database-service` for the household profiles (since HAS-593, `GET /home/household/profiles` - the member who ends a
-  session by hand). To come: the preheat plug (HAS-595) on the LAN over HTTP, `energy-service` for the load shedding (HAS-596), `light-service` for
-  the lights (HAS-606).
+  session by hand, since HAS-595 the preheat by hand too); the preheat plug over HTTP on the LAN (since HAS-595;
+  `ShellyRpcClient`, `Switch.GetStatus` every 30 s, `Switch.Set` on a command). To come: `energy-service` for the load
+  shedding (HAS-596), `light-service` for the lights (HAS-606).
 - Publishes to: the headers exchange `notification` on `/notification` (`NotificationPublisher` of `cholewa-commons`) -
-  the silence of the probe (technical channel) and, since HAS-594, the household events of the sessions. Consumes
+  the silence of the probe and, since HAS-595, the guard of the preheat plug (technical channel) and, since HAS-594,
+  the household events of the sessions. Consumes
   nothing: **no `/device` listener**, the devices are read over HTTP.
 - Uses libraries: `cholewa-commons` 2.0.0 (the error contract, the pool, the publisher, the pod-named connection, the
   required properties, Logbook in the reactive chain, the scheduler pool), `smart-home-sdk` 1.31.0 (the household
-  events of the sauna), `shelly-client` 2.8.0 (`ShellyGen1Client` for the probe, `ShellyRpcClient` for the plug; its
+  events of the sauna), `shelly-client` 2.9.0 (`ShellyGen1Client` for the probe, `ShellyRpcClient` for the plug - `toggle_after` and the
+  timer fields of `SwitchStatus` came with 2.9.0 for it; its
   three beans are registered, `ShellyMqttDecoder` unused).
 - Database: its own `home-automation-sauna` on the managed PostgreSQL, `database.pool.max-size` **2** - its share of the
   47 connections (32 allotted with it, 35 with the 3 of ristretto), pinned by `SaunaServiceApplicationTest`. Flyway over
   JDBC (`flyway-url`, the key `flyway-url-sauna` of the secret `database`; built from `database.*` when not set); V1 is
   an empty baseline whose first run proves the grant on the schema `public`.
 - Integrates with hardware: the cabin probe - a Shelly 1 with the temperature add-on and one DS18B20 (registry 138, Gen1,
-  polled only; its address `sauna.probe.address` from the manifest, variable `sauna-probe-address`, no default).
+  polled only; its address `sauna.probe.address` from the manifest, variable `sauna-probe-address`, no default); the
+  preheat plug SAUNA PREHEAT (a Plus Plug S, Gen2, output 0; `sauna.preheat.address`, variable `sauna-preheat-address`,
+  no default). **A second writer of that plug: energy-service** switches it off at once during an outage of the grid
+  and back on after it (its load shedding, one of its nine plugs) - over `Switch.Set` without a timer.
 
 ## Build & run
 
@@ -55,7 +61,7 @@ review - the owner had Claude scaffold the service (HAS-591) and reviews it in I
 - **No default for either password**: `cholewa.required-properties` refuses the start without `rabbitmq-password` or
   `database-password`, before the first bean (the `local` document has a dummy broker password, the `test` document
   values for both).
-- **`Recreate`, never scaled**: the state to come (the open session, the preheat) is the service's alone.
+- **`Recreate`, never scaled**: the open session and the open preheat are the service's alone.
 - **`SaunaServiceApplicationTest` pins** the cluster ports, the probe groups and the exposure (a 404 on the readiness
   path crash-loops the pod), the full sampling, the pool, the required properties, Flyway off in tests, the scheduler
   pool, the publisher settings, the one `RabbitOperations` and the connection named after the pod.
@@ -110,6 +116,35 @@ review - the owner had Claude scaffold the service (HAS-591) and reviews it in I
   ready counts its stall from its old peak - a session ended by hand or abandoned, relit, not ready, and the pod
   restarted over 20 min after that peak may be told stalled at once (the abandoned rule has the same gap since HAS-593).
   Do not re-raise.
+- **The preheat plug (HAS-595)**: `PreheatPlug` reads `Switch.GetStatus` of output 0 (on, the draw, `safetyOffAt` from
+  `timer_started_at` + `timer_duration`) and keeps the last read for `GET /home/sauna`; a plug that does not answer is
+  `reachable: false` with nothing else, never off (and not reachable after 2 min without an answer). `PreheatControl`
+  polls every 30 s (bounded at 25 s), takes `POST /home/sauna/preheat?state=on|off&source=dashboard&member=` and ends a
+  preheat by hand after `sauna.preheat.without-session` (2 h, minutes when bare, 10 min..6 h) while no session is open -
+  the poll and the commands one at a time through a `SerialLane` of its own. **Every command is sent once, never
+  repeated**; a refusal or a timeout is 503 `PREHEAT_UNREACHABLE` and nothing is stored (a timed-out command may still
+  have been carried out - the next read says). **Every on carries `toggle_after` = `sauna.preheat.safety-off`** (2 h 15
+  min, owner 2026-12-08; 15 min..8 h and longer than `without-session`, pinned by `PreheatPropertiesTest`): the plug
+  switches itself off with the service gone. The device-wide `auto_off` stays false - it would also cut the camera the
+  plug feeds today. A second on while a preheat is open re-arms the timer and keeps the open preheat (its start, its
+  reason). `sauna_preheat` (V5) holds the open preheat (at most one, a partial unique index) with `reason` manual /
+  session, `started_by` the member, `ended_by` manual / timeout / session; memory changes only after a store and is
+  read back after a failed, timed-out or cancelled write. **A plug seen off does not end a preheat** (the load shedding of
+  energy-service switches it off and on again): it ends only by a command, by its time or with its session (HAS-596).
+  At its time an off is sent only to a plug that answered in that pass and reads on; a plug already off just ends the
+  preheat; a plug that does not answer, or an off that failed, leaves it open for the next pass. While a session is open
+  a preheat by hand is not timed out (HAS-596 ends it with the session); until then the safety timer of the plug bounds
+  it. Codes `PREHEAT_UNREACHABLE` 503 and `INVALID_STATE` 400 (wire contract, `SaunaErrorTest`); `UNKNOWN_MEMBER` and
+  `REGISTRY_UNAVAILABLE` as for the end of a session. **The guard** (`PreheatGuard`, owner 2026-12-10): in every pass,
+  before the end in time, a plug that reads on, draws above 100 W and runs no timer while no preheat is open was switched
+  on by someone else - first the load shedding of energy-service after an outage, which switches back on without a
+  timer - so it gets one off and an alert on the technical channel (publish cut off after 5 s, swallowed); an off that
+  failed is told and not repeated until the plug is seen out of that state (a plug that does not answer does not end the
+  episode). The camera (3-4 W) is never cut by it; the heater is meant to run only through the dashboard. **Accepted
+  (2026-12-10)**: a second on keeps the start of the open preheat, so its 2 h count from the first press (the dashboard
+  shows `endsAt`); right after a restart, until the session tracker read its state back on the first probe reading, an
+  open session is not known and a preheat by hand older than 2 h may be timed out (HAS-596 changes that rule). **A local run reads the real plug and talks to the production
+  database** - it may time out an open preheat and switch the plug off.
 - A migration is rehearsed against a throwaway PostgreSQL in Docker that speaks SSL, never by a local run against
   production - done for V1 (HAS-591) and V2 (HAS-592: the 0.1.0 image applied V1, the new build V2 as a non-owner after
   the grant, over TLS; a second start migrated nothing) and V4 (HAS-594: the 0.3.0 image applied V1-V3, an open row
