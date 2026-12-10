@@ -33,13 +33,28 @@ was lit, when it is ready and when its heating stalls, switch the preheat of the
 the lights of the sauna by the cabin temperature. The sauna leaves `heating-service` once this service reads the probe
 itself.
 
-Today (0.1.0, HAS-591) it is the scaffold: Actuator only, no endpoint of its own.
+Today it reads the cabin probe and keeps its history (HAS-592):
 
-- Its own database `home-automation-sauna` (pool 2), migrated by Flyway - V1 is an empty baseline.
+- The DS18B20 of the cabin (a Shelly 1 with the temperature add-on, Gen1) is polled every 30 s; a failed read keeps the
+  last reading. A reading is stored when it changed by 0.2 C or more, or every 10 min; rows older than a year are
+  deleted every night.
+- The probe silent for 10 min is one alert on the technical channel, its return one info.
+
+- Its own database `home-automation-sauna` (pool 2), migrated by Flyway - V1 an empty baseline, V2 the table
+  `cabin_temperature`.
 - One broker connection, to the virtual host `/notification`, for the `NotificationPublisher` of `cholewa-commons` (the
   technical channel and the household events); nothing is consumed - the devices are read over HTTP.
 - Base path `/home/sauna`; routed by `api-gateway-service` from HAS-597.
 - Spring Boot 4.2.0, Java 21; `cholewa-commons` 2.0.0, `smart-home-sdk` 1.31.0, `shelly-client` 2.8.0.
+
+## API
+
+Base path `/home/sauna`. The date-times are wall-clock time of the house.
+
+| Method | Path | Description |
+|---|---|---|
+| GET | `/home/sauna` | The cabin now: `temperature` (C) and `measuredAt` of the last reading - left out while there is none - and `stale` (no reading for 3 min, or none at all). |
+| GET | `/home/sauna/temperature/history?from=&to=` | The cabin temperature over `[from, to)` (`yyyy-MM-ddTHH:mm:ss`, at most 31 days) in buckets of `bucketSeconds` - 60 up to 12 h, 300 up to 2 days, 1800 up to 8 days, 7200 beyond: `points` of `at`, `avg`, `min`, `max`, one per bucket holding a stored reading. 400 `INVALID_RANGE` for a range it does not answer. |
 
 ## Run locally
 
@@ -48,7 +63,7 @@ mvn spring-boot:run -Dspring-boot.run.profiles=home,local
 ```
 
 The application listens on `6019`, Actuator on `8019` (in the cluster `6200` / `8200`). The start is refused without
-`database-password`; the other connection settings are `database-host`, `database-port`, `database-name`,
+`database-password` or `sauna-probe-address` (the host of the cabin probe - a local run reads the real device); the other connection settings are `database-host`, `database-port`, `database-name`,
 `database-user` and, optionally, `flyway-url`. A local run takes `rabbitmq-password` only to publish a notification,
 and publishes into the `dev` queues.
 
@@ -58,7 +73,7 @@ and publishes into the `dev` queues.
 mvn verify
 ```
 
-JDK 21. No Docker is needed yet; it will be with the first repository test of a PostgreSQL-only statement
+JDK 21 and a running Docker: the repository test of `cabin_temperature` runs against a PostgreSQL in a container
 (Testcontainers).
 
 ## Release

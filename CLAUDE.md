@@ -17,7 +17,8 @@ review - the owner had Claude scaffold the service (HAS-591) and reviews it in I
 ## Role in the system
 
 - Is called by: through `api-gateway-service` (`/home/sauna/**`, from HAS-597) - the dashboard.
-- Calls: nothing yet. To come: the probe of the cabin (HAS-592) and the preheat plug (HAS-595) on the LAN over HTTP,
+- Calls: the probe of the cabin over HTTP on the LAN (since HAS-592; `ShellyGen1Client`, `GET /status` every 30 s). To
+  come: the preheat plug (HAS-595) on the LAN over HTTP,
   `database-service` for the household profiles, `energy-service` for the load shedding (HAS-596), `light-service` for
   the lights (HAS-606).
 - Publishes to: the headers exchange `notification` on `/notification` (`NotificationPublisher` of `cholewa-commons`) -
@@ -31,12 +32,13 @@ review - the owner had Claude scaffold the service (HAS-591) and reviews it in I
   47 connections (32 allotted with it, 35 with the 3 of ristretto), pinned by `SaunaServiceApplicationTest`. Flyway over
   JDBC (`flyway-url`, the key `flyway-url-sauna` of the secret `database`; built from `database.*` when not set); V1 is
   an empty baseline whose first run proves the grant on the schema `public`.
-- Integrates with hardware: the Shelly devices of the sauna, from HAS-592.
+- Integrates with hardware: the cabin probe - a Shelly 1 with the temperature add-on and one DS18B20 (registry 138, Gen1,
+  polled only; its address `sauna.probe.address` from the manifest, variable `sauna-probe-address`, no default).
 
 ## Build & run
 
-- Build + tests: `mvn verify` - no Docker needed yet. The Testcontainers dependencies are in the pom for the first
-  repository test of a PostgreSQL-only statement; from then on `mvn verify` needs a running Docker.
+- Build + tests: `mvn verify` - **needs a running Docker** since HAS-592: `CabinTemperatureRepositoryTest` runs the
+  migrations and the PostgreSQL-only history query against a PostgreSQL in a container (Testcontainers).
 - Local run: `home,local` Spring profiles, port `6019` (Actuator `8019`); in-cluster port `6200`, Actuator `8200`.
 - Spring Boot **4.2.0**, logbook 4.2.0; own libraries on the latest releases. The plugins the Boot parent manages carry
   no version of their own; `tidy-maven-plugin` keeps its property.
@@ -61,5 +63,18 @@ review - the owner had Claude scaffold the service (HAS-591) and reviews it in I
   opened by the first publish.
 - **Surefire activates the `test` profile for every class** (`spring.profiles.active` in the pom); the `includes`
   match only `**/*Test.java` and `**/*IT.java` - a class named `...Tests` silently stops running.
+- **The cabin probe (HAS-592)**: `CabinProbe` polls every 30 s, one read a pass, bounded at 25 s
+  (`ScheduledPass`); sensor 0 of `ext_temperature`, refused outside -55..125 C (a loose DS18B20). The last reading
+  lives in memory - `GET /home/sauna` answers from it, `stale` after 3 min, `temperature` left out before the
+  first read. A failed read keeps the last reading.
+- **The history**: `cabin_temperature` (V2) gets a row on a change of 0.2 C or more, or every 10 min, and after a
+  failed store the next reading whatever it is (`CabinTemperatureRecorder` - bounded at 5 s, never fails the pass).
+  `sauna.history.retention` (365d, a bare number is days, 31..3650) deleted nightly at 03:40. The history answers one
+  range a request in one statement, buckets of 1 min up to 12 h (`HistoryRange` - **a copy** of the rules of
+  heating-, water- and weather-service with the 1-min bucket of an evening added; the four copies differ), 400 `INVALID_RANGE` (`SaunaError`, pinned by `SaunaErrorTest` - wire contract for the dashboard).
+- **The silence of the probe** (`ProbeSilenceMonitor`): judged by whole passes; one alert after 10 min of failed
+  passes, one info on the return, a silence whose alert never got through told with its return; the notice is bounded
+  at 10 s and swallowed. Its state is in memory: a restart mid-silence tells it again.
 - A migration is rehearsed against a throwaway PostgreSQL in Docker that speaks SSL, never by a local run against
-  production - done for V1 (HAS-591): applied over TLS, a second start migrated nothing.
+  production - done for V1 (HAS-591) and V2 (HAS-592: the 0.1.0 image applied V1, the new build V2 as a non-owner after
+  the grant, over TLS; a second start migrated nothing).

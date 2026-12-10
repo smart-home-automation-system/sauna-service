@@ -29,6 +29,7 @@
 		<sonar.coverage.exclusions>**/SaunaServiceApplication.java</sonar.coverage.exclusions>
 
 		<logbook.version>4.2.0</logbook.version>
+		<mockwebserver3.version>5.5.1</mockwebserver3.version>
 
 		<!--  internal dependencies versions-->
 		<cholewa-commons.version>2.0.0</cholewa-commons.version>
@@ -176,6 +177,13 @@
 		<dependency>
 			<groupId>org.testcontainers</groupId>
 			<artifactId>testcontainers-postgresql</artifactId>
+			<scope>test</scope>
+		</dependency>
+		<!-- the cabin probe stubbed over HTTP in the tests of the poll and of its silence alert (HAS-592) -->
+		<dependency>
+			<groupId>com.squareup.okhttp3</groupId>
+			<artifactId>mockwebserver3</artifactId>
+			<version>${mockwebserver3.version}</version>
 			<scope>test</scope>
 		</dependency>
 	</dependencies>
