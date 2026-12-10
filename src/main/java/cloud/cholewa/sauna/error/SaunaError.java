@@ -27,7 +27,10 @@ public enum SaunaError implements ErrorId {
     PREHEAT_UNREACHABLE("Preheat plug unreachable"),
 
     //HAS-595: a command of the preheat with a state other than on or off
-    INVALID_STATE("Invalid state");
+    INVALID_STATE("Invalid state"),
+
+    //HAS-596: the switch of the automation of the preheat set without its value
+    INVALID_AUTOMATION("Invalid automation");
 
     private final String description;
 }

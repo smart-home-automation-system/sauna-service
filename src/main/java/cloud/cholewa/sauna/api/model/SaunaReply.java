@@ -13,7 +13,7 @@ import java.time.LocalDateTime;
  * {@code stale} - no reading for 3 min (six polls) or none at all: the temperature is not the cabin of now.<br>
  * {@code session} - the open session (HAS-593); left out while the sauna is idle, and before the service read its
  * sessions back after a start.<br>
- * {@code preheat} - the preheat plug of the vestibule (HAS-595); always there.
+ * {@code preheat} - the preheat plug of the vestibule (HAS-595) and its automation (HAS-596); always there.
  */
 @JsonInclude(JsonInclude.Include.NON_NULL)
 public record SaunaReply(BigDecimal temperature, LocalDateTime measuredAt, boolean stale, Session session,
@@ -28,11 +28,23 @@ public record SaunaReply(BigDecimal temperature, LocalDateTime measuredAt, boole
      * {@code since}, {@code reason} ({@code manual} / {@code session}) - the open preheat of the service; left out while
      * none is open. A preheat stays open while the plug is off - the load shedding of energy-service may have cut it.<br>
      * {@code endsAt} - when an open preheat by hand ends by itself (no session open); left out otherwise.<br>
+     * {@code automation} - the automation of the preheat (HAS-596); always there.<br>
      * The times are wall-clock time of the house, to the second.
      */
     @JsonInclude(JsonInclude.Include.NON_NULL)
     public record Preheat(boolean reachable, Boolean on, BigDecimal power, LocalDateTime safetyOffAt,
-                          LocalDateTime since, String reason, LocalDateTime endsAt) {
+                          LocalDateTime since, String reason, LocalDateTime endsAt, Automation automation) {
+    }
+
+    /**
+     * The automation of the preheat (HAS-596) - also the answer of {@code PUT /home/sauna/preheat/automation}.<br>
+     * {@code enabled} - the switch: a session switches the heater on at its start, renews its timer and switches it off
+     * at its end; left out while the service has not read it yet - never a default.<br>
+     * {@code automatic} - {@code sauna.preheat.automatic} of the manifest: false while the automation only decides and
+     * logs, and sends nothing (until the camera is off the plug), whatever the switch.
+     */
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    public record Automation(Boolean enabled, boolean automatic) {
     }
 
     /**

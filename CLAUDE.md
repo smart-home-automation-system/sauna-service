@@ -20,8 +20,9 @@ review - the owner had Claude scaffold the service (HAS-591) and reviews it in I
 - Calls: the probe of the cabin over HTTP on the LAN (since HAS-592; `ShellyGen1Client`, `GET /status` every 30 s);
   `database-service` for the household profiles (since HAS-593, `GET /home/household/profiles` - the member who ends a
   session by hand, since HAS-595 the preheat by hand too); the preheat plug over HTTP on the LAN (since HAS-595;
-  `ShellyRpcClient`, `Switch.GetStatus` every 30 s, `Switch.Set` on a command). To come: `energy-service` for the load
-  shedding (HAS-596), `light-service` for the lights (HAS-606).
+  `ShellyRpcClient`, `Switch.GetStatus` every 30 s, `Switch.Set` on a command); `energy-service` for its load shedding
+  (since HAS-596, `GET /home/energy/status`, `shedding.active` only, read only when the automation is about to switch
+  on). To come: `light-service` for the lights (HAS-606).
 - Publishes to: the headers exchange `notification` on `/notification` (`NotificationPublisher` of `cholewa-commons`) -
   the silence of the probe and, since HAS-595, the guard of the preheat plug (technical channel) and, since HAS-594,
   the household events of the sessions. Consumes
@@ -119,7 +120,7 @@ review - the owner had Claude scaffold the service (HAS-591) and reviews it in I
 - **The preheat plug (HAS-595)**: `PreheatPlug` reads `Switch.GetStatus` of output 0 (on, the draw, `safetyOffAt` from
   `timer_started_at` + `timer_duration`) and keeps the last read for `GET /home/sauna`; a plug that does not answer is
   `reachable: false` with nothing else, never off (and not reachable after 2 min without an answer). `PreheatControl`
-  polls every 30 s (bounded at 25 s), takes `POST /home/sauna/preheat?state=on|off&source=dashboard&member=` and ends a
+  polls every 30 s (bounded at 29 s since HAS-596, 25 s before), takes `POST /home/sauna/preheat?state=on|off&source=dashboard&member=` and ends a
   preheat by hand after `sauna.preheat.without-session` (2 h, minutes when bare, 10 min..6 h) while no session is open -
   the poll and the commands one at a time through a `SerialLane` of its own. **Every command is sent once, never
   repeated**; a refusal or a timeout is 503 `PREHEAT_UNREACHABLE` and nothing is stored (a timed-out command may still
@@ -143,10 +144,40 @@ review - the owner had Claude scaffold the service (HAS-591) and reviews it in I
   episode). The camera (3-4 W) is never cut by it; the heater is meant to run only through the dashboard. **Accepted
   (2026-12-10)**: a second on keeps the start of the open preheat, so its 2 h count from the first press (the dashboard
   shows `endsAt`); right after a restart, until the session tracker read its state back on the first probe reading, an
-  open session is not known and a preheat by hand older than 2 h may be timed out (HAS-596 changes that rule). **A local run reads the real plug and talks to the production
+  open session is not known and a preheat by hand older than 2 h may be timed out - **changed by HAS-596**: a preheat by hand is timed out only while
+  the sessions are known (`SessionTracker.isKnown()`). **A local run reads the real plug and talks to the production
   database** - it may time out an open preheat and switch the plug off.
+- **The automation of the preheat (HAS-596)**: `PreheatRules` (pure) decides in every pass of the plug, after the guard
+  and before the end in time, from the open session, the open preheat, the read of the plug and the switch;
+  `PreheatControl` does it. On at the start of a session (`START`: an on with the safety timer and a preheat of reason
+  `session` unless one is open - a preheat by hand running at the start is kept as it is) and at a session reopened after
+  its end was seen; the safety timer renewed (`RENEW`) once less than `safety-off - renew-every` (1 h 15 min) of it is
+  left - every hour - or at once on a plug running with no timer (the load shedding gives it back without one); off at the
+  end of the session whatever ended it (`END`, or `CLOSE` with the plug already off): the open preheat - of the session
+  or by hand during it - ends `session`, and a preheat of reason `session` found open with no session (the end missed by
+  a restart) ends too. A plug switched off by its button during a session is neither renewed nor switched on again. **Never
+  on during the load shedding**: the on reads `GET /home/energy/status` first (`EnergyClient` / `LoadShedding`, 3 s + 3 s,
+  never fails - **a copy** of the reader of aircon-service, two copies) -
+  `shedding.active` true, or not known (energy-service down, the object left out), holds the on back (logged once) until
+  it is known off. Every command is sent once; one the next read does not show is sent again after 1 min
+  (`PreheatRules.CONFIRM_AFTER`), at most three sends (`MOST_SENDS`), then a WARN, and a renewal or an off given up is
+  not tried again until the plug is seen out of the state that asked for it; an off sent again ends the preheat as the
+  first one does; a command by hand drops one waiting for its confirmation. While `automatic` is false a preheat of
+  reason `session` left open by an earlier pod still ends with its session in the table (no command), or the guard would
+  stay off. **Accepted**: while the probe stays silent after a restart the sessions are not known, so a preheat by hand is
+  bounded only by the safety timer of the plug (2 h 15 min, not 2 h). The state (`Automation`) is in memory: after a start of the pod a session open at the first pass
+  that started before the pod is not switched on again (its preheat may have been switched off by hand), and the
+  automation waits while the sessions are not known. **The switch** `PUT /home/sauna/preheat/automation`
+  `{"enabled": true|false}` (`sauna_preheat_automation`, V6, one row, on by default; 400 `INVALID_AUTOMATION`) stops the
+  on and the renewal; the end of a session still ends its preheat. **`sauna.preheat.automatic`** (variable
+  `sauna-preheat-automatic`, false without it, false in the manifest) is the gate above it: while false the decision is
+  logged at INFO (a renewal at DEBUG - it repeats every pass) and nothing is sent nor stored (but the end of a leftover preheat of a session above) - **false until the camera is
+  moved off the plug**, since the off at the end of a session would cut it (an open item of the epic). The guard of
+  HAS-595 stays as it was: a plug drawing above 100 W with no timer and no preheat open is switched off - it supersedes
+  the line of HAS-596 that would have taken such a plug as a preheat by hand (owner's decision of 2026-12-10).
 - A migration is rehearsed against a throwaway PostgreSQL in Docker that speaks SSL, never by a local run against
   production - done for V1 (HAS-591) and V2 (HAS-592: the 0.1.0 image applied V1, the new build V2 as a non-owner after
   the grant, over TLS; a second start migrated nothing) and V4 (HAS-594: the 0.3.0 image applied V1-V3, an open row
   inserted, the new build V4 as a non-owner - the row read back told, the defaults FALSE after, R2DBC over TLSv1.3; a
-  second start migrated nothing).
+  second start migrated nothing) and V6 (HAS-596: the 0.5.0 image applied V1-V5, the new build V6 as a non-owner over
+  TLSv1.3, the switch read and written through the API; a second start migrated nothing).

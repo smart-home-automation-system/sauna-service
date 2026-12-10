@@ -2,6 +2,7 @@ package cloud.cholewa.sauna.service;
 
 import cloud.cholewa.sauna.MovableClock;
 import cloud.cholewa.sauna.api.model.SaunaReply;
+import cloud.cholewa.sauna.preheat.AutomationSwitch;
 import cloud.cholewa.sauna.preheat.PlugReading;
 import cloud.cholewa.sauna.preheat.Preheat;
 import cloud.cholewa.sauna.preheat.PreheatControl;
@@ -35,7 +36,9 @@ class SaunaServiceTest {
     private static final Instant READ_AT = Instant.parse("2026-12-09T19:00:00Z");
 
     //the plug not read yet and no preheat open: never read as off
-    private static final SaunaReply.Preheat NO_PLUG = new SaunaReply.Preheat(false, null, null, null, null, null, null);
+    private static final SaunaReply.Automation NOT_READ = new SaunaReply.Automation(null, false);
+    private static final SaunaReply.Preheat NO_PLUG = new SaunaReply.Preheat(false, null, null, null, null, null, null,
+        NOT_READ);
 
     private final MovableClock clock = new MovableClock(READ_AT);
 
@@ -47,6 +50,8 @@ class SaunaServiceTest {
     private PreheatPlug preheatPlug;
     @Mock
     private PreheatControl preheatControl;
+    @Mock
+    private AutomationSwitch automationSwitch;
 
     @Test
     void should_answer_the_last_reading_with_its_local_time() {
@@ -138,7 +143,7 @@ class SaunaServiceTest {
         state().as(StepVerifier::create)
             .expectNext(new SaunaReply(null, null, true, null, new SaunaReply.Preheat(true, true,
                 new BigDecimal("1845.2"), LocalDateTime.of(2026, 12, 9, 22, 5), LocalDateTime.of(2026, 12, 9, 19, 50),
-                "manual", LocalDateTime.of(2026, 12, 9, 21, 50))))
+                "manual", LocalDateTime.of(2026, 12, 9, 21, 50), NOT_READ)))
             .verifyComplete();
     }
 
@@ -160,7 +165,33 @@ class SaunaServiceTest {
             .verifyComplete();
     }
 
+    //HAS-596: the switch of the automation as last read, and whether the manifest lets it send
+    @Test
+    void should_answer_the_automation_of_the_preheat() {
+        when(cabinProbe.last()).thenReturn(Optional.empty());
+        when(automationSwitch.known()).thenReturn(Optional.of(false));
+        when(automationSwitch.automatic()).thenReturn(true);
+
+        state().as(StepVerifier::create)
+            .expectNext(new SaunaReply(null, null, true, null, new SaunaReply.Preheat(false, null, null, null, null,
+                null, null, new SaunaReply.Automation(false, true))))
+            .verifyComplete();
+    }
+
+    @Test
+    void should_answer_the_switch_as_stored() {
+        when(automationSwitch.set(true)).thenReturn(Mono.just(true));
+
+        sut().automation(true).as(StepVerifier::create)
+            .expectNext(new SaunaReply.Automation(true, false))
+            .verifyComplete();
+    }
+
     private Mono<SaunaReply> state() {
-        return new SaunaService(cabinProbe, sessionTracker, preheatPlug, preheatControl, clock).state();
+        return sut().state();
+    }
+
+    private SaunaService sut() {
+        return new SaunaService(cabinProbe, sessionTracker, preheatPlug, preheatControl, automationSwitch, clock);
     }
 }
