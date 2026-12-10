@@ -48,8 +48,16 @@ and detects the sessions (HAS-593):
 - The household may end the open session from the dashboard; while the cabin is still at 50 C or more a new rise
   reopens that same session. The member is checked against the household profiles of `database-service`.
 
+and tells the household about them (HAS-594):
+
+- `sauna started` at the start, `sauna ready` at the first reading above 65 C, and `sauna heating stalled` while the
+  cabin heats and is not ready with no new maximum for 20 min (add wood or check the door) - each once a session, worded
+  in Polish by `notification-service` (Discord and Web Push, never an SMS). Nothing is told when a session ends.
+- A message is marked told on its session row only once the broker confirmed it, so neither a restart nor a reopened
+  session repeats one; one the broker did not confirm is tried again with the next reading.
+
 - Its own database `home-automation-sauna` (pool 2), migrated by Flyway - V1 an empty baseline, V2 the table
-  `cabin_temperature`, V3 the table `sauna_session`.
+  `cabin_temperature`, V3 the table `sauna_session`, V4 what the household was told of each session.
 - One broker connection, to the virtual host `/notification`, for the `NotificationPublisher` of `cholewa-commons` (the
   technical channel and the household events); nothing is consumed - the devices are read over HTTP.
 - Calls `database-service` for the household profiles (the end of a session by hand).
