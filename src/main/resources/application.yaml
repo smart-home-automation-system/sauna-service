@@ -83,6 +83,16 @@ sauna:
     stalled-after: 20m
     # after an end other than by cooling, a rise reopens the same session while the cabin has not fallen below this (C)
     rearm-below: 50
+  # the preheat plug of the vestibule (HAS-595): the Plus Plug S SAUNA PREHEAT that feeds the fan heater, read every
+  # 30 s and switched by hand from the dashboard. No default for the address on purpose: cholewa.required-properties
+  # refuses the start without the variable. A bare number of a duration is minutes
+  preheat:
+    address: ${sauna-preheat-address}
+    # a preheat switched on by hand ends after this long while no session is open
+    without-session: 120m
+    # every on carries this timer (toggle_after): the plug switches itself off after it even with the service gone -
+    # owner, 2026-12-08; longer than without-session
+    safety-off: 135m
 
 internal:
   service:
@@ -124,6 +134,9 @@ cholewa:
     # the address of the cabin probe comes from the manifest (HAS-592); a local run takes it from the env file too
     - property: sauna.probe.address
       variable: sauna-probe-address
+    # the address of the preheat plug comes from the manifest (HAS-595)
+    - property: sauna.preheat.address
+      variable: sauna-preheat-address
   notification:
     enabled: true
     # a headers exchange, and "env" is one of the two headers it routes by
@@ -196,6 +209,8 @@ database:
 # nothing in a test calls the device: scheduling is off, and a client that tried would find no server here
 sauna:
   probe:
+    address: localhost:1
+  preheat:
     address: localhost:1
 
 internal:

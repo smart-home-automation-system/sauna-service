@@ -10,13 +10,14 @@ import java.util.function.Supplier;
  * Runs reactive work one at a time, in the order it was subscribed (HAS-593): the readings of the probe and an end from
  * the dashboard change the same session, and each change is read from memory, written to the database and only then
  * kept - two at once would write over each other. A work starts once the one before it completed, failed or was
- * cancelled; its own failure is its caller's and never stops the lane.
+ * cancelled; its own failure is its caller's and never stops the lane. The preheat plug (HAS-595) keeps a lane of its
+ * own: its poll and a command from the dashboard change the same open preheat.
  */
-final class SerialLane {
+public final class SerialLane {
 
     private final AtomicReference<Mono<Void>> last = new AtomicReference<>(Mono.empty());
 
-    <T> Mono<T> run(final Supplier<Mono<T>> work) {
+    public <T> Mono<T> run(final Supplier<Mono<T>> work) {
         return Mono.defer(() -> queued(work));
     }
 

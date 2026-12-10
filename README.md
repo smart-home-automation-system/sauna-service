@@ -56,13 +56,25 @@ and tells the household about them (HAS-594):
 - A message is marked told on its session row only once the broker confirmed it, so neither a restart nor a reopened
   session repeats one; one the broker did not confirm is tried again with the next reading.
 
+and drives the preheat plug of the vestibule (HAS-595):
+
+- The plug SAUNA PREHEAT (a Plus Plug S feeding the fan heater) is read every 30 s - its output, its draw and the timer
+  it runs; a plug that does not answer is shown as not reachable, never as off.
+- The household switches it on and off from the dashboard. Every on carries a safety timer of 2 h 15 min, kept by the
+  plug itself: it switches off even with the service gone. A preheat switched on by hand ends after 2 h while no
+  session is open (with a session it will end with it, HAS-596). The open preheat is a row of `sauna_preheat`, so a
+  restart keeps its reason and start.
+- A heater on the plug switched on by someone else with no timer - the load shedding of `energy-service` after an
+  outage, the button, the Shelly app - is switched off once and told on the technical channel; the camera the plug
+  feeds today is never cut by it.
+
 - Its own database `home-automation-sauna` (pool 2), migrated by Flyway - V1 an empty baseline, V2 the table
-  `cabin_temperature`, V3 the table `sauna_session`, V4 what the household was told of each session.
+  `cabin_temperature`, V3 the table `sauna_session`, V4 what the household was told of each session, V5 the table `sauna_preheat`.
 - One broker connection, to the virtual host `/notification`, for the `NotificationPublisher` of `cholewa-commons` (the
   technical channel and the household events); nothing is consumed - the devices are read over HTTP.
-- Calls `database-service` for the household profiles (the end of a session by hand).
+- Calls `database-service` for the household profiles (the end of a session and the preheat by hand).
 - Base path `/home/sauna`; routed by `api-gateway-service` from HAS-597.
-- Spring Boot 4.2.0, Java 21; `cholewa-commons` 2.0.0, `smart-home-sdk` 1.31.0, `shelly-client` 2.8.0.
+- Spring Boot 4.2.0, Java 21; `cholewa-commons` 2.0.0, `smart-home-sdk` 1.31.0, `shelly-client` 2.9.0.
 
 ## API
 
@@ -70,9 +82,10 @@ Base path `/home/sauna`. The date-times are wall-clock time of the house.
 
 | Method | Path | Description |
 |---|---|---|
-| GET | `/home/sauna` | The cabin now: `temperature` (C) and `measuredAt` of the last reading - left out while there is none - and `stale` (no reading for 3 min, or none at all); `session` while one is open - `state` (`heating` / `ready`), `startedAt`, `readyAt`, `peak`. |
+| GET | `/home/sauna` | The cabin now: `temperature` (C) and `measuredAt` of the last reading - left out while there is none - and `stale` (no reading for 3 min, or none at all); `session` while one is open - `state` (`heating` / `ready`), `startedAt`, `readyAt`, `peak`; `preheat`, always there - `reachable` (the plug answered within 2 min), `on` and `power` (W) left out while it is not reachable, `safetyOffAt` while a timer of the plug runs, and of the open preheat `since`, `reason` (`manual` / `session`) and `endsAt` (a preheat by hand with no session). |
 | GET | `/home/sauna/temperature/history?from=&to=` | The cabin temperature over `[from, to)` (`yyyy-MM-ddTHH:mm:ss`, at most 31 days) in buckets of `bucketSeconds` - 60 up to 12 h, 300 up to 2 days, 1800 up to 8 days, 7200 beyond: `points` of `at`, `avg`, `min`, `max`, one per bucket holding a stored reading. 400 `INVALID_RANGE` for a range it does not answer. |
 | POST | `/home/sauna/session/end?source=dashboard&member=` | Ends the open session now, for a named member of the household: 202; 409 `NO_SESSION` without an open session, 400 `UNKNOWN_MEMBER`, 503 `REGISTRY_UNAVAILABLE` when the profiles cannot be read. |
+| POST | `/home/sauna/preheat?state=on\|off&source=dashboard&member=` | Switches the preheat plug on (with its safety timer of 2 h 15 min) or off, sent once, for a named member of the household: 202 once the plug took it and the preheat is stored; 400 `INVALID_STATE`, 400 `UNKNOWN_MEMBER`, 503 `REGISTRY_UNAVAILABLE`, 503 `PREHEAT_UNREACHABLE` when the plug did not take it. |
 | GET | `/home/sauna/sessions?from=&to=` | The sessions started within `[from, to)` (at most 366 days): `startedAt`, `startTemperature`, `readyAt`, `peak`, `peakAt`, `endedAt`, `endedBy` (`dashboard`, `lights`, `door`, `cooled`, `abandoned`) - what is not known yet left out. 400 `INVALID_RANGE`. |
 | GET | `/home/sauna/statistics` | Per month and in total: `sessions`, `averageSecondsToReady`, `averageSeconds`, `averagePeak`, `highestPeak`. |
 
@@ -83,7 +96,7 @@ mvn spring-boot:run -Dspring-boot.run.profiles=home,local
 ```
 
 The application listens on `6019`, Actuator on `8019` (in the cluster `6200` / `8200`). The start is refused without
-`database-password` or `sauna-probe-address` (the host of the cabin probe - a local run reads the real device); the other connection settings are `database-host`, `database-port`, `database-name`,
+`database-password`, `sauna-probe-address` (the host of the cabin probe) or `sauna-preheat-address` (the host of the preheat plug) - a local run reads the real devices; the other connection settings are `database-host`, `database-port`, `database-name`,
 `database-user` and, optionally, `flyway-url`. A local run takes `rabbitmq-password` only to publish a notification,
 and publishes into the `dev` queues.
 

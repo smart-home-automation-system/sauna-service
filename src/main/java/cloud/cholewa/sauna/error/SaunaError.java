@@ -21,7 +21,13 @@ public enum SaunaError implements ErrorId {
     UNKNOWN_MEMBER("Unknown household member"),
 
     //HAS-593: the household profiles could not be read, so the member cannot be checked
-    REGISTRY_UNAVAILABLE("Registry unavailable");
+    REGISTRY_UNAVAILABLE("Registry unavailable"),
+
+    //HAS-595: the preheat plug did not take a command of the dashboard
+    PREHEAT_UNREACHABLE("Preheat plug unreachable"),
+
+    //HAS-595: a command of the preheat with a state other than on or off
+    INVALID_STATE("Invalid state");
 
     private final String description;
 }

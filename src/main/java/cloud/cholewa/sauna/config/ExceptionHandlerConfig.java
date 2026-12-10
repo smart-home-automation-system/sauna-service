@@ -3,7 +3,9 @@ package cloud.cholewa.sauna.config;
 import cloud.cholewa.commons.error.GlobalErrorExceptionHandler;
 import cloud.cholewa.commons.error.processor.DomainExceptionProcessor;
 import cloud.cholewa.sauna.error.InvalidRangeException;
+import cloud.cholewa.sauna.error.InvalidStateException;
 import cloud.cholewa.sauna.error.NoSessionException;
+import cloud.cholewa.sauna.error.PreheatUnreachableException;
 import cloud.cholewa.sauna.error.RegistryUnavailableException;
 import cloud.cholewa.sauna.error.UnknownMemberException;
 import cloud.cholewa.sauna.error.SaunaError;
@@ -48,7 +50,11 @@ public class ExceptionHandlerConfig {
                 entry(UnknownMemberException.class,
                     new DomainExceptionProcessor(BAD_REQUEST, SaunaError.UNKNOWN_MEMBER)),
                 entry(RegistryUnavailableException.class,
-                    new DomainExceptionProcessor(SERVICE_UNAVAILABLE, SaunaError.REGISTRY_UNAVAILABLE))
+                    new DomainExceptionProcessor(SERVICE_UNAVAILABLE, SaunaError.REGISTRY_UNAVAILABLE)),
+                //HAS-595: the command of the preheat plug
+                entry(PreheatUnreachableException.class,
+                    new DomainExceptionProcessor(SERVICE_UNAVAILABLE, SaunaError.PREHEAT_UNREACHABLE)),
+                entry(InvalidStateException.class, new DomainExceptionProcessor(BAD_REQUEST, SaunaError.INVALID_STATE))
             )
         );
 
