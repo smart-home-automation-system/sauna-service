@@ -8,6 +8,7 @@ import cloud.cholewa.commons.notification.NotificationPublisher;
 import cloud.cholewa.sauna.MovableClock;
 import cloud.cholewa.sauna.config.ProbeProperties;
 import cloud.cholewa.sauna.history.CabinTemperatureRecorder;
+import cloud.cholewa.sauna.session.SessionTracker;
 import cloud.cholewa.shelly.http.ShellyGen1Client;
 import cloud.cholewa.shelly.http.ShellyTimeouts;
 import mockwebserver3.MockResponse;
@@ -33,6 +34,7 @@ import java.util.List;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -51,6 +53,8 @@ class CabinProbeTest {
     @Mock
     private CabinTemperatureRecorder recorder;
     @Mock
+    private SessionTracker sessions;
+    @Mock
     private NotificationPublisher notificationPublisher;
 
     private final MovableClock clock = new MovableClock(START);
@@ -65,7 +69,9 @@ class CabinProbeTest {
         probe.start();
         final ProbeSilenceMonitor monitor = new ProbeSilenceMonitor(notificationPublisher, clock);
         sut = new CabinProbe(new ShellyGen1Client(WebClient.builder(), TIMEOUTS),
-            new ProbeProperties(probe.getHostName() + ":" + probe.getPort()), recorder, monitor, clock);
+            new ProbeProperties(probe.getHostName() + ":" + probe.getPort()), recorder, sessions, monitor,
+            clock);
+        lenient().when(sessions.observe(any())).thenReturn(Mono.empty());
         logs.start();
         ((Logger) LoggerFactory.getLogger(ProbeSilenceMonitor.class)).addAppender(logs);
     }
@@ -92,6 +98,7 @@ class CabinProbeTest {
         final CabinReading expected = new CabinReading(new BigDecimal("64.13"), START);
         assertThat(sut.last()).contains(expected);
         verify(recorder).store(expected);
+        verify(sessions).observe(expected);
         assertThat(probe.takeRequest().getUrl().encodedPath()).isEqualTo("/status");
     }
 
@@ -120,7 +127,7 @@ class CabinProbeTest {
         sut.pass().as(StepVerifier::create).verifyComplete();
 
         assertThat(sut.last()).isEmpty();
-        verifyNoInteractions(recorder);
+        verifyNoInteractions(recorder, sessions);
         assertThat(warnings()).singleElement().asString().endsWith("a temperature outside the range of a DS18B20");
     }
 

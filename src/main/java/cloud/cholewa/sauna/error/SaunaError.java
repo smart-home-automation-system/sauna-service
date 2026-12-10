@@ -12,7 +12,16 @@ import lombok.RequiredArgsConstructor;
 public enum SaunaError implements ErrorId {
 
     //HAS-592: the history of the cabin over a range it does not answer
-    INVALID_RANGE("Invalid range");
+    INVALID_RANGE("Invalid range"),
+
+    //HAS-593: an end of the session asked for while none is open
+    NO_SESSION("No session"),
+
+    //HAS-593: the member who pressed the button is no switched-on member of the household registry
+    UNKNOWN_MEMBER("Unknown household member"),
+
+    //HAS-593: the household profiles could not be read, so the member cannot be checked
+    REGISTRY_UNAVAILABLE("Registry unavailable");
 
     private final String description;
 }

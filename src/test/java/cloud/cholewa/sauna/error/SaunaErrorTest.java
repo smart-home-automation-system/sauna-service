@@ -10,6 +10,7 @@ class SaunaErrorTest {
 
     @Test
     void should_keep_the_codes_the_dashboard_reads() {
-        assertThat(SaunaError.values()).extracting(ErrorId::codeOf).containsExactly("INVALID_RANGE");
+        assertThat(SaunaError.values()).extracting(ErrorId::codeOf).containsExactly("INVALID_RANGE", "NO_SESSION",
+            "UNKNOWN_MEMBER", "REGISTRY_UNAVAILABLE");
     }
 }
