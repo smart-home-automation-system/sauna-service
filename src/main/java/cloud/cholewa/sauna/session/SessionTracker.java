@@ -84,6 +84,12 @@ public class SessionTracker {
         return Optional.ofNullable(tracking.get()).map(Tracking::open);
     }
 
+    //whether this pod knows its sessions: false before the database was read, and after a write that failed until it is
+    //read back - an empty open() then says nothing (the automation of the preheat waits, HAS-596)
+    public boolean isKnown() {
+        return tracking.get() != null;
+    }
+
     //deferred by the lane: what is due is read from what the reading left
     private Mono<Void> tellDue(final CabinReading reading) {
         return lane.run(() -> tellAll(reading))

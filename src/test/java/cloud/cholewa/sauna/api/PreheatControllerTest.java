@@ -1,15 +1,19 @@
 package cloud.cholewa.sauna.api;
 
+import cloud.cholewa.sauna.api.model.SaunaReply;
 import cloud.cholewa.sauna.config.ExceptionHandlerConfig;
+import cloud.cholewa.sauna.error.InvalidAutomationException;
 import cloud.cholewa.sauna.error.InvalidStateException;
 import cloud.cholewa.sauna.error.PreheatUnreachableException;
 import cloud.cholewa.sauna.error.RegistryUnavailableException;
 import cloud.cholewa.sauna.error.UnknownMemberException;
 import cloud.cholewa.sauna.preheat.PreheatControl;
+import cloud.cholewa.sauna.service.SaunaService;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webflux.test.autoconfigure.WebFluxTest;
 import org.springframework.context.annotation.Import;
+import org.springframework.http.MediaType;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.reactive.server.WebTestClient;
@@ -32,6 +36,46 @@ class PreheatControllerTest {
 
     @MockitoBean
     private PreheatControl preheatControl;
+
+    @MockitoBean
+    private SaunaService saunaService;
+
+    //HAS-596: the switch of the automation, answered as it stands after the store
+    @Test
+    void should_set_the_switch_of_the_automation() {
+        when(saunaService.automation(false)).thenReturn(Mono.just(new SaunaReply.Automation(false, true)));
+
+        webTestClient.put().uri("/preheat/automation")
+            .contentType(MediaType.APPLICATION_JSON)
+            .bodyValue("{\"enabled\": false}")
+            .exchange()
+            .expectStatus().isOk()
+            .expectBody().json("""
+                {"enabled": false, "automatic": true}
+                """, true);
+    }
+
+    @Test
+    void should_answer_400_for_a_switch_without_its_value() {
+        when(saunaService.automation(null)).thenReturn(Mono.error(new InvalidAutomationException()));
+
+        webTestClient.put().uri("/preheat/automation")
+            .contentType(MediaType.APPLICATION_JSON)
+            .bodyValue("{}")
+            .exchange()
+            .expectStatus().isBadRequest()
+            .expectBody().jsonPath("$.errors[0].code").isEqualTo("INVALID_AUTOMATION");
+    }
+
+    @Test
+    void should_answer_400_for_a_switch_without_a_body() {
+        when(saunaService.automation(null)).thenReturn(Mono.error(new InvalidAutomationException()));
+
+        webTestClient.put().uri("/preheat/automation")
+            .exchange()
+            .expectStatus().isBadRequest()
+            .expectBody().jsonPath("$.errors[0].code").isEqualTo("INVALID_AUTOMATION");
+    }
 
     @Test
     void should_accept_a_command() {

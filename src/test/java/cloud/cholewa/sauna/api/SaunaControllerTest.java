@@ -89,7 +89,7 @@ class SaunaControllerTest {
     void should_answer_the_preheat_plug() {
         when(saunaService.state()).thenReturn(Mono.just(new SaunaReply(null, null, true, null,
             new SaunaReply.Preheat(true, true, new BigDecimal("1845.2"), LocalDateTime.of(2026, 12, 9, 22, 5),
-                LocalDateTime.of(2026, 12, 9, 19, 50), "manual", LocalDateTime.of(2026, 12, 9, 21, 50)))));
+                LocalDateTime.of(2026, 12, 9, 19, 50), "manual", LocalDateTime.of(2026, 12, 9, 21, 50), new SaunaReply.Automation(true, false)))));
 
         webTestClient.get().uri("/")
             .exchange()
@@ -97,20 +97,21 @@ class SaunaControllerTest {
             .expectBody().json("""
                 {"stale": true,
                  "preheat": {"reachable": true, "on": true, "power": 1845.2, "safetyOffAt": "2026-12-09T22:05:00",
-                             "since": "2026-12-09T19:50:00", "reason": "manual", "endsAt": "2026-12-09T21:50:00"}}
+                             "since": "2026-12-09T19:50:00", "reason": "manual", "endsAt": "2026-12-09T21:50:00",
+                             "automation": {"enabled": true, "automatic": false}}}
                 """, true);
     }
 
     @Test
     void should_answer_a_plug_that_does_not_answer_as_not_reachable_only() {
         when(saunaService.state()).thenReturn(Mono.just(new SaunaReply(null, null, true, null,
-            new SaunaReply.Preheat(false, null, null, null, null, null, null))));
+            new SaunaReply.Preheat(false, null, null, null, null, null, null, new SaunaReply.Automation(null, false)))));
 
         webTestClient.get().uri("/")
             .exchange()
             .expectStatus().isOk()
             .expectBody().json("""
-                {"stale": true, "preheat": {"reachable": false}}
+                {"stale": true, "preheat": {"reachable": false, "automation": {"automatic": false}}}
                 """, true);
     }
 

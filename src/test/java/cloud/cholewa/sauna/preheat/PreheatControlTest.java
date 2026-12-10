@@ -3,6 +3,8 @@ package cloud.cholewa.sauna.preheat;
 import cloud.cholewa.commons.notification.NotificationPublisher;
 import cloud.cholewa.sauna.MovableClock;
 import cloud.cholewa.sauna.config.PreheatProperties;
+import cloud.cholewa.sauna.energy.EnergyClient;
+import cloud.cholewa.sauna.energy.LoadShedding;
 import cloud.cholewa.sauna.error.InvalidStateException;
 import cloud.cholewa.sauna.error.PreheatUnreachableException;
 import cloud.cholewa.sauna.error.UnknownMemberException;
@@ -58,6 +60,10 @@ class PreheatControlTest {
     private HouseholdMembers members;
     @Mock
     private NotificationPublisher notificationPublisher;
+    @Mock
+    private AutomationSwitch automationSwitch;
+    @Mock
+    private EnergyClient energy;
 
     private final MovableClock clock = new MovableClock(START);
 
@@ -69,11 +75,15 @@ class PreheatControlTest {
     void setUp() throws IOException {
         plugServer = new MockWebServer();
         plugServer.start();
-        final PreheatProperties properties =
-            new PreheatProperties(plugServer.getHostName() + ":" + plugServer.getPort(), TWO_HOURS, SAFETY);
+        //the automation decides and sends nothing here - its commands are PreheatAutomationTest's
+        final PreheatProperties properties = new PreheatProperties(
+            plugServer.getHostName() + ":" + plugServer.getPort(), TWO_HOURS, SAFETY, Duration.ofHours(1), false);
         plug = new PreheatPlug(new ShellyRpcClient(WebClient.builder(), TIMEOUTS), properties, clock);
         sut = new PreheatControl(plug, repository, properties, sessions, members,
-            new PreheatGuard(plug, notificationPublisher), clock);
+            new PreheatGuard(plug, notificationPublisher), new PreheatRules(properties), automationSwitch, energy, clock);
+        lenient().when(sessions.isKnown()).thenReturn(true);
+        lenient().when(automationSwitch.enabled()).thenReturn(Mono.just(true));
+        lenient().when(energy.shedding()).thenReturn(Mono.just(new LoadShedding(false)));
         lenient().when(members.known("Krzysztof")).thenReturn(Mono.just("Krzysztof"));
         lenient().when(sessions.open()).thenReturn(Optional.empty());
     }
@@ -294,6 +304,9 @@ class PreheatControlTest {
     void should_never_time_out_a_preheat_of_a_session() {
         final Preheat open = new Preheat(7L, START, PreheatReason.SESSION, null);
         when(repository.open()).thenReturn(Mono.just(open));
+        //its session still open: with none, the automation ends a preheat of a session (HAS-596)
+        when(sessions.open()).thenReturn(Optional.of(new SaunaSession(4L, START, new BigDecimal("12.00"), null,
+            new BigDecimal("40.00"), START.plusSeconds(3600), null, null)));
         clock.advance(TWO_HOURS.plusMinutes(10));
         statusAnswered(true, 1845.2);
 

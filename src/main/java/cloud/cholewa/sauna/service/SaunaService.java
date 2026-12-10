@@ -1,6 +1,7 @@
 package cloud.cholewa.sauna.service;
 
 import cloud.cholewa.sauna.api.model.SaunaReply;
+import cloud.cholewa.sauna.preheat.AutomationSwitch;
 import cloud.cholewa.sauna.preheat.PlugReading;
 import cloud.cholewa.sauna.preheat.Preheat;
 import cloud.cholewa.sauna.preheat.PreheatControl;
@@ -23,7 +24,8 @@ import java.util.Optional;
 //What the service knows of the sauna now (HAS-592): the last reading of the cabin probe, since HAS-593 the open session
 //and since HAS-595 the preheat plug - all from memory, no database read. The cabin is stale after STALE_AFTER without a
 //reading (six polls), and while there is none; the plug is not reachable after PLUG_STALE_AFTER without an answer (four
-//polls). The times are answered to the second, as the history answers its buckets
+//polls). The times are answered to the second, as the history answers its buckets. Since HAS-596 the switch of the
+//automation of the preheat, read and set
 @Service
 @RequiredArgsConstructor
 public class SaunaService {
@@ -35,11 +37,23 @@ public class SaunaService {
     private final SessionTracker sessionTracker;
     private final PreheatPlug preheatPlug;
     private final PreheatControl preheatControl;
+    private final AutomationSwitch automationSwitch;
     private final Clock clock;
 
     //deferred: the reading, the session, the plug and "now" are those of the request
     public Mono<SaunaReply> state() {
         return Mono.fromSupplier(this::now);
+    }
+
+    //the switch of the automation of the preheat set (HAS-596): 400 INVALID_AUTOMATION without the value; answers it as
+    //it stands after the store
+    public Mono<SaunaReply.Automation> automation(final Boolean enabled) {
+        return automationSwitch.set(enabled)
+            .map(this::automationReply);
+    }
+
+    private SaunaReply.Automation automationReply(final Boolean enabled) {
+        return new SaunaReply.Automation(enabled, automationSwitch.automatic());
     }
 
     private SaunaReply now() {
@@ -80,7 +94,8 @@ public class SaunaService {
             plug.map(PlugReading::safetyOffAt).map(this::local).orElse(null),
             open.map(Preheat::startedAt).map(this::local).orElse(null),
             open.map(preheat -> preheat.reason().getValue()).orElse(null),
-            open.flatMap(preheatControl::endsAt).map(this::local).orElse(null));
+            open.flatMap(preheatControl::endsAt).map(this::local).orElse(null),
+            automationReply(automationSwitch.known().orElse(null)));
     }
 
     private LocalDateTime local(final Instant at) {

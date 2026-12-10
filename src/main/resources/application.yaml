@@ -93,11 +93,20 @@ sauna:
     # every on carries this timer (toggle_after): the plug switches itself off after it even with the service gone -
     # owner, 2026-12-08; longer than without-session
     safety-off: 135m
+    # while a session lasts the safety timer of the plug is renewed this often - an on with a fresh timer (HAS-596)
+    renew-every: 60m
+    # the automation of the preheat (HAS-596): on at the start of a session, off at its end. While false it decides and
+    # logs, and sends nothing - false until the camera is off the plug (the off at the end would cut it); the manifest
+    # sets it
+    automatic: ${sauna-preheat-automatic:false}
 
 internal:
   service:
     # the household profiles: the member who presses a button of the Sauna view is a member of the household (HAS-593)
     database: http://database-service:6200
+    # the load shedding of energy-service (GET /home/energy/status): the preheat is never switched on by itself during it
+    # (HAS-596)
+    energy: http://energy-service:6200
 
 server:
   port: 6200
@@ -169,6 +178,7 @@ spring:
 internal:
   service:
     database: http://localhost:6005
+    energy: http://localhost:6014
 
 server:
   port: 6019
@@ -216,6 +226,7 @@ sauna:
 internal:
   service:
     database: http://localhost:1
+    energy: http://localhost:1
 
 logbook:
   format:

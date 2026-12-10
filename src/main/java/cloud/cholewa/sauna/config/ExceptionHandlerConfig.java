@@ -2,6 +2,7 @@ package cloud.cholewa.sauna.config;
 
 import cloud.cholewa.commons.error.GlobalErrorExceptionHandler;
 import cloud.cholewa.commons.error.processor.DomainExceptionProcessor;
+import cloud.cholewa.sauna.error.InvalidAutomationException;
 import cloud.cholewa.sauna.error.InvalidRangeException;
 import cloud.cholewa.sauna.error.InvalidStateException;
 import cloud.cholewa.sauna.error.NoSessionException;
@@ -54,7 +55,10 @@ public class ExceptionHandlerConfig {
                 //HAS-595: the command of the preheat plug
                 entry(PreheatUnreachableException.class,
                     new DomainExceptionProcessor(SERVICE_UNAVAILABLE, SaunaError.PREHEAT_UNREACHABLE)),
-                entry(InvalidStateException.class, new DomainExceptionProcessor(BAD_REQUEST, SaunaError.INVALID_STATE))
+                entry(InvalidStateException.class, new DomainExceptionProcessor(BAD_REQUEST, SaunaError.INVALID_STATE)),
+                //HAS-596: the switch of the automation of the preheat
+                entry(InvalidAutomationException.class,
+                    new DomainExceptionProcessor(BAD_REQUEST, SaunaError.INVALID_AUTOMATION))
             )
         );
 

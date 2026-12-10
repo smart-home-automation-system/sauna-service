@@ -14,7 +14,8 @@ import java.time.Duration;
 import static org.assertj.core.api.Assertions.assertThat;
 
 //The preheat plug (HAS-595): its address from the manifest alone, the 2 h of a preheat by hand and the safety timer of
-//2 h 15 min (owner, 2026-12-08), application.yaml as the pod reads it
+//2 h 15 min (owner, 2026-12-08), the renewal every hour and the automation off without the manifest (HAS-596),
+//application.yaml as the pod reads it
 class PreheatPropertiesTest {
 
     private final ApplicationContextRunner contextRunner = new ApplicationContextRunner()
@@ -29,7 +30,26 @@ class PreheatPropertiesTest {
             .withPropertyValues("spring.profiles.active=home", "sauna-probe-address=192.0.2.42",
                 "sauna-preheat-address=192.0.2.43")
             .run(context -> assertThat(context.getBean(PreheatProperties.class))
-                .isEqualTo(new PreheatProperties("192.0.2.43", Duration.ofHours(2), Duration.ofMinutes(135))));
+                .isEqualTo(new PreheatProperties("192.0.2.43", Duration.ofHours(2), Duration.ofMinutes(135),
+                    Duration.ofHours(1), false)));
+    }
+
+    //HAS-596: the automation sends its commands only when the manifest says so
+    @Test
+    void should_take_the_automatic_switch_from_the_manifest() {
+        contextRunner
+            .withPropertyValues("spring.profiles.active=home", "sauna-preheat-address=192.0.2.43",
+                "sauna-preheat-automatic=true")
+            .run(context -> assertThat(context.getBean(PreheatProperties.class).automatic()).isTrue());
+    }
+
+    //a renewal after the timer ran out would come too late
+    @Test
+    void should_not_start_with_a_renewal_not_shorter_than_the_safety_timer() {
+        contextRunner
+            .withPropertyValues("spring.profiles.active=home", "sauna-preheat-address=192.0.2.43",
+                "sauna.preheat.renew-every=135m")
+            .run(context -> assertThat(context).hasFailed());
     }
 
     //a bare number is minutes
