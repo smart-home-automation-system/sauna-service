@@ -33,7 +33,7 @@ record Tracking(
         recent = List.copyOf(recent);
     }
 
-    //the stored row in place of the session it was written for (an insert gives it its id)
+    //the stored row in place of the session it was written for - an insert gives the row its id
     Tracking stored(final SaunaSession written) {
         return new Tracking(recent,
             written.isSameAs(open) ? written : open,

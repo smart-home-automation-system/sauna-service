@@ -161,8 +161,8 @@ public class SessionRepository {
         GenericExecuteSpec bound = spec
             .bind("peakTemperature", session.peakTemperature())
             .bind("peakAt", local(session.peakAt()));
-        bound = nullable(bound, "readyAt", local(session.readyAt()), LocalDateTime.class);
-        bound = nullable(bound, "endedAt", local(session.endedAt()), LocalDateTime.class);
+        bound = nullable(bound, "readyAt", localOrNull(session.readyAt()), LocalDateTime.class);
+        bound = nullable(bound, "endedAt", localOrNull(session.endedAt()), LocalDateTime.class);
         return nullable(bound, "endedBy", session.endedBy() != null ? session.endedBy().value() : null, String.class);
     }
 
@@ -214,7 +214,12 @@ public class SessionRepository {
     }
 
     private LocalDateTime local(final Instant at) {
-        return at != null ? LocalDateTime.ofInstant(at, clock.getZone()) : null;
+        return LocalDateTime.ofInstant(at, clock.getZone());
+    }
+
+    //a column that may be NULL, bound by bindNull
+    private LocalDateTime localOrNull(final Instant at) {
+        return at != null ? local(at) : null;
     }
 
     private Instant instant(final LocalDateTime at) {
