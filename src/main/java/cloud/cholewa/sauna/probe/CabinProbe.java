@@ -32,9 +32,10 @@ import java.util.concurrent.atomic.AtomicReference;
 @RequiredArgsConstructor
 public class CabinProbe {
 
-    //a read (connect 3 s and answer 5 s at most - shelly.client), the store and the sessions side by side (5 s each) and
-    //a notice (10 s)
-    static final Duration LIMIT = Duration.ofSeconds(25);
+    //a read (connect 3 s and answer 5 s at most - shelly.client), the store and the sessions side by side (5 s each)
+    //with the notices of the sessions after them (6 s, HAS-594), and a notice of the silence (10 s) - below the delay
+    //of 30 s
+    static final Duration LIMIT = Duration.ofSeconds(29);
 
     private static final String FIRST_SENSOR = "0";
     //what a DS18B20 measures; a value outside is a sensor that came loose, never the cabin

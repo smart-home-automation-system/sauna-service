@@ -17,8 +17,9 @@ import java.util.Map;
 import static cloud.cholewa.sauna.session.RecordedCabin.HOUSE;
 import static org.assertj.core.api.Assertions.assertThat;
 
-//The rules of the sessions (HAS-593) on the cabin as it was recorded from 2026-11-02 to 2026-12-09 - the three sessions
-//of 28.11, 29.11 and 7.12 and every idle day around them - and on made-up cabins for what the recording never showed
+//The rules of the sessions (HAS-593) and of what the household is told of them (HAS-594) on the cabin as it was
+//recorded from 2026-11-02 to 2026-12-09 - the three sessions of 28.11, 29.11 and 7.12 and every idle day around them -
+//and on made-up cabins for what the recording never showed
 class SessionRulesTest {
 
     private static final DateTimeFormatter MINUTE = DateTimeFormatter.ofPattern("dd.MM HH:mm");
@@ -27,7 +28,7 @@ class SessionRulesTest {
     //the values of application.yaml
     private final SessionRules sut = new SessionRules(new SessionProperties(
         new BigDecimal("3"), Duration.ofMinutes(10), new BigDecimal("65"), new BigDecimal("62"), Duration.ofMinutes(10),
-        Duration.ofMinutes(90), new BigDecimal("50")));
+        Duration.ofMinutes(90), Duration.ofMinutes(20), new BigDecimal("50")));
 
     //the DoD: 19:22 / 19:44 / 23:07 for 7.12, no false end on the door dips of 29.11 (below 62 C from 20:29 to 20:32),
     //and every idle day of more than a month gives no session
@@ -233,6 +234,118 @@ class SessionRulesTest {
         final Tracking tracking = sut.restore(null, rearmable, List.of());
 
         assertThat(tracking).isEqualTo(new Tracking(List.of(), null, null, null, rearmable));
+    }
+
+    //the DoD of HAS-594: the three recorded sessions replayed give exactly these messages - the stall of 28.11 on its
+    //plateau at 63.9 C, never on 29.11 and 7.12 - and nothing on the idle days
+    @Test
+    void should_tell_exactly_these_messages_of_the_three_recorded_sessions() {
+        assertThat(notices(RecordedCabin.all())).containsExactly(
+            "28.11 18:32 STARTED",
+            "28.11 19:35 STALLED",
+            "28.11 20:16 READY",
+            "29.11 19:42 STARTED",
+            "29.11 20:21 READY",
+            "07.12 19:22 STARTED",
+            "07.12 19:44 READY");
+    }
+
+    @Test
+    void should_tell_nothing_without_an_open_session() {
+        assertThat(sut.due(Tracking.IDLE, EVENING)).isEmpty();
+    }
+
+    @Test
+    void should_tell_the_start_once() {
+        final Tracking started = feed(Tracking.IDLE, "20.00", "21.00", "22.00", "23.00").next();
+        assertThat(sut.due(started, at(3))).containsExactly(Notice.STARTED);
+
+        assertThat(sut.due(told(started, Notice.STARTED), at(4))).isEmpty();
+    }
+
+    //a session found ready after a restart is told its start first
+    @Test
+    void should_tell_the_start_before_the_readiness() {
+        final Tracking ready = feed(Tracking.IDLE, "20.00", "40.00", "70.00").next();
+
+        assertThat(sut.due(ready, at(2))).containsExactly(Notice.STARTED, Notice.READY);
+        assertThat(sut.due(told(ready, Notice.STARTED, Notice.READY), at(3))).isEmpty();
+    }
+
+    //no new maximum for 20 min while heating: a stall, once; 19 min is none
+    @Test
+    void should_tell_a_stall_after_the_whole_time_without_a_new_maximum() {
+        Tracking tracking = told(feed(Tracking.IDLE, "20.00", "30.00", "40.00").next(), Notice.STARTED);
+        for (int minute = 3; minute < 22; minute++) {
+            tracking = sut.next(tracking, reading(minute, "39.50")).next();
+            assertThat(sut.due(tracking, at(minute))).isEmpty();
+        }
+        tracking = sut.next(tracking, reading(22, "39.50")).next();
+
+        assertThat(sut.due(tracking, at(22))).containsExactly(Notice.STALLED);
+        assertThat(sut.due(told(tracking, Notice.STALLED), at(40))).isEmpty();
+    }
+
+    //a new maximum, however small, starts the time again
+    @Test
+    void should_count_a_stall_from_the_last_new_maximum() {
+        Tracking tracking = told(feed(Tracking.IDLE, "20.00", "30.00", "40.00").next(), Notice.STARTED);
+        for (int minute = 3; minute < 15; minute++) {
+            tracking = sut.next(tracking, reading(minute, "39.50")).next();
+        }
+        tracking = sut.next(tracking, reading(15, "40.01")).next();
+        for (int minute = 16; minute < 35; minute++) {
+            tracking = sut.next(tracking, reading(minute, "39.50")).next();
+            assertThat(sut.due(tracking, at(minute))).isEmpty();
+        }
+
+        assertThat(sut.due(sut.next(tracking, reading(35, "39.50")).next(), at(35))).containsExactly(Notice.STALLED);
+    }
+
+    //a ready cabin cooling slowly is no stall
+    @Test
+    void should_never_tell_a_stall_of_a_ready_session() {
+        Tracking tracking = told(feed(Tracking.IDLE, "20.00", "40.00", "70.00").next(), Notice.STARTED, Notice.READY);
+        for (int minute = 3; minute < 40; minute++) {
+            tracking = sut.next(tracking, reading(minute, "68.00")).next();
+        }
+
+        assertThat(sut.due(tracking, at(40))).isEmpty();
+    }
+
+    //a session reopened after an end by hand keeps what it was told: nothing is repeated
+    @Test
+    void should_repeat_nothing_of_a_reopened_session() {
+        final Tracking ready = told(feed(Tracking.IDLE, "20.00", "40.00", "70.00").next(), Notice.STARTED,
+            Notice.READY);
+        final Step ended = sut.end(ready, at(3), EndedBy.DASHBOARD);
+        final Step reopened = feed(ended.next().stored(ended.changed().withId(7L)), reading(4, "60.00"),
+            reading(5, "63.00"));
+
+        assertThat(reopened.changed().told()).containsExactlyInAnyOrder(Notice.STARTED, Notice.READY);
+        assertThat(sut.due(reopened.next(), at(5))).isEmpty();
+    }
+
+    //what is due after every reading, told at once - the session marked as the tracker does once the broker confirmed
+    private List<String> notices(final List<CabinReading> readings) {
+        final List<String> told = new ArrayList<>();
+        Tracking tracking = Tracking.IDLE;
+        for (final CabinReading reading : readings) {
+            tracking = sut.next(tracking, reading).next();
+            for (final Notice notice : sut.due(tracking, reading.at())) {
+                told.add(minute(reading.at()) + " " + notice);
+                tracking = told(tracking, notice);
+            }
+        }
+        return told;
+    }
+
+    private static Tracking told(final Tracking tracking, final Notice... notices) {
+        SaunaSession session = tracking.open();
+        for (final Notice notice : notices) {
+            session = session.toldOf(notice);
+        }
+        return tracking.stored(session);
     }
 
     private Replay replay(final List<CabinReading> readings, final Instant handEndAt) {

@@ -14,7 +14,7 @@ import java.time.Duration;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-//The rules of the sessions (HAS-593), application.yaml as the pod reads it
+//The rules of the sessions (HAS-593) and of the stall told (HAS-594), application.yaml as the pod reads it
 class SessionPropertiesTest {
 
     private final ApplicationContextRunner contextRunner = new ApplicationContextRunner()
@@ -30,7 +30,7 @@ class SessionPropertiesTest {
             .withPropertyValues("spring.profiles.active=home")
             .run(context -> assertThat(context.getBean(SessionProperties.class)).isEqualTo(new SessionProperties(
                 new BigDecimal("3"), Duration.ofMinutes(10), new BigDecimal("65"), new BigDecimal("62"),
-                Duration.ofMinutes(10), Duration.ofMinutes(90), new BigDecimal("50"))));
+                Duration.ofMinutes(10), Duration.ofMinutes(90), Duration.ofMinutes(20), new BigDecimal("50"))));
     }
 
     //without the unit a bare number would bind as milliseconds: every reading below 62 C would end a session at once
@@ -42,10 +42,20 @@ class SessionPropertiesTest {
                 .isEqualTo(Duration.ofMinutes(15)));
     }
 
+    @Test
+    void should_read_the_stall_as_minutes() {
+        contextRunner
+            .withPropertyValues("spring.profiles.active=home", "sauna.session.stalled-after=25")
+            .run(context -> assertThat(context.getBean(SessionProperties.class).stalledAfter())
+                .isEqualTo(Duration.ofMinutes(25)));
+    }
+
+    //a stall told after the abandoned rule would never be told: stalled-after=90 equals abandoned-after
     @ParameterizedTest
     @ValueSource(strings = {"sauna.session.start-rise=0.5", "sauna.session.start-within=PT30S",
         "sauna.session.end-after=61", "sauna.session.abandoned-after=5", "sauna.session.ready-above=121",
-        "sauna.session.end-below=70", "sauna.session.rearm-below=62"})
+        "sauna.session.end-below=70", "sauna.session.rearm-below=62", "sauna.session.stalled-after=4",
+        "sauna.session.stalled-after=90"})
     void should_not_start_with_a_rule_out_of_bounds(final String rule) {
         contextRunner
             .withPropertyValues("spring.profiles.active=home", rule)

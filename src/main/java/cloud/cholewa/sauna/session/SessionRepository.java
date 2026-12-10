@@ -16,32 +16,39 @@ import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.temporal.ChronoUnit;
+import java.util.EnumSet;
+import java.util.Set;
 
 /**
- * The table sauna_session (HAS-593, V3) and what a start of the pod reads back of the cabin. One statement a call, so a
- * call holds one connection of the pool of 2 for one round trip. PostgreSQL only - {@code SessionRepositoryTest} runs it
- * in Docker on the tables the migrations create. The times are stored as the wall-clock time of the house (the zone of
- * the clock); the rules work on instants.
+ * The table sauna_session (HAS-593, V3; what the household was told of a session V4, HAS-594) and what a start of the
+ * pod reads back of the cabin. One statement a call, so a call holds one connection of the pool of 2 for one round
+ * trip. PostgreSQL only - {@code SessionRepositoryTest} runs it in Docker on the tables the migrations create. The
+ * times are stored as the wall-clock time of the house (the zone of the clock); the rules work on instants.
  */
 @Repository
 @RequiredArgsConstructor
 public class SessionRepository {
 
     private static final String COLUMNS = """
-        id, started_at, start_temperature, ready_at, peak_temperature, peak_at, ended_at, ended_by
+        id, started_at, start_temperature, ready_at, peak_temperature, peak_at, ended_at, ended_by, told_started,
+        told_ready, told_stalled
         """;
 
     private static final String INSERT = """
-        INSERT INTO sauna_session (started_at, start_temperature, ready_at, peak_temperature, peak_at, ended_at, ended_by)
-        VALUES (:startedAt, :startTemperature, :readyAt, :peakTemperature, :peakAt, :endedAt, :endedBy)
+        INSERT INTO sauna_session (started_at, start_temperature, ready_at, peak_temperature, peak_at, ended_at,
+                                   ended_by, told_started, told_ready, told_stalled)
+        VALUES (:startedAt, :startTemperature, :readyAt, :peakTemperature, :peakAt, :endedAt, :endedBy, :toldStarted,
+                :toldReady, :toldStalled)
         RETURNING id
         """;
 
-    //the start and its temperature never change
+    //the start and its temperature never change; a notice told is never untold (HAS-594) - a flag whose own write
+    //failed is written with the next change of the row
     private static final String UPDATE = """
         UPDATE sauna_session
         SET ready_at = :readyAt, peak_temperature = :peakTemperature, peak_at = :peakAt, ended_at = :endedAt,
-            ended_by = :endedBy
+            ended_by = :endedBy, told_started = told_started OR :toldStarted, told_ready = told_ready OR :toldReady,
+            told_stalled = told_stalled OR :toldStalled
         WHERE id = :id
         """;
 
@@ -156,14 +163,18 @@ public class SessionRepository {
             .thenReturn(session);
     }
 
-    //the columns a session changes after its start
+    //the columns a session changes after its start, and what the household was told of it
     private GenericExecuteSpec bindChanging(final GenericExecuteSpec spec, final SaunaSession session) {
         GenericExecuteSpec bound = spec
             .bind("peakTemperature", session.peakTemperature())
             .bind("peakAt", local(session.peakAt()));
         bound = nullable(bound, "readyAt", localOrNull(session.readyAt()), LocalDateTime.class);
         bound = nullable(bound, "endedAt", localOrNull(session.endedAt()), LocalDateTime.class);
-        return nullable(bound, "endedBy", session.endedBy() != null ? session.endedBy().value() : null, String.class);
+        bound = nullable(bound, "endedBy", session.endedBy() != null ? session.endedBy().value() : null, String.class);
+        return bound
+            .bind("toldStarted", session.wasTold(Notice.STARTED))
+            .bind("toldReady", session.wasTold(Notice.READY))
+            .bind("toldStalled", session.wasTold(Notice.STALLED));
     }
 
     private static <T> GenericExecuteSpec nullable(
@@ -185,7 +196,22 @@ public class SessionRepository {
             row.get("peak_temperature", BigDecimal.class),
             instant(row.get("peak_at", LocalDateTime.class)),
             instant(row.get("ended_at", LocalDateTime.class)),
-            endedBy != null ? EndedBy.of(endedBy) : null);
+            endedBy != null ? EndedBy.of(endedBy) : null,
+            told(row));
+    }
+
+    private static Set<Notice> told(final Readable row) {
+        final Set<Notice> told = EnumSet.noneOf(Notice.class);
+        if (Boolean.TRUE.equals(row.get("told_started", Boolean.class))) {
+            told.add(Notice.STARTED);
+        }
+        if (Boolean.TRUE.equals(row.get("told_ready", Boolean.class))) {
+            told.add(Notice.READY);
+        }
+        if (Boolean.TRUE.equals(row.get("told_stalled", Boolean.class))) {
+            told.add(Notice.STALLED);
+        }
+        return told;
     }
 
     private CabinReading reading(final Readable row) {

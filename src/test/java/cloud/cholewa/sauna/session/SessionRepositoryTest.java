@@ -32,8 +32,8 @@ import java.time.ZoneId;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-//The table sauna_session as the migrations of the service create it (V1 to V3 - HAS-593), and what a start reads back of
-//cabin_temperature, in a PostgreSQL in Docker. Without a Docker the test fails
+//The table sauna_session as the migrations of the service create it (V1 to V3 - HAS-593, V4 - HAS-594), and what a
+//start reads back of cabin_temperature, in a PostgreSQL in Docker. Without a Docker the test fails
 @DataR2dbcTest
 @Testcontainers
 @ActiveProfiles("test")
@@ -98,6 +98,47 @@ class SessionRepositoryTest {
             .expectNext(new SessionsReply.Session(LocalDateTime.of(2026, 12, 9, 19, 0), new BigDecimal("2.31"),
                 LocalDateTime.of(2026, 12, 9, 19, 20), new BigDecimal("90.25"), LocalDateTime.of(2026, 12, 9, 19, 30),
                 LocalDateTime.of(2026, 12, 9, 20, 0), "cooled"))
+            .verifyComplete();
+    }
+
+    //HAS-594: what the household was told of a session, stored and read back
+    @Test
+    void should_store_and_read_back_what_the_household_was_told() {
+        final SaunaSession told = save(started(0)).toldOf(Notice.STARTED).toldOf(Notice.STALLED);
+
+        sut.save(told).as(StepVerifier::create).expectNext(told).verifyComplete();
+
+        sut.open().as(StepVerifier::create)
+            .assertNext(open -> assertThat(open.told()).containsExactlyInAnyOrder(Notice.STARTED, Notice.STALLED))
+            .verifyComplete();
+    }
+
+    //a write of the session that does not carry a flag never clears it - a told message stays told
+    @Test
+    void should_never_clear_a_flag_of_a_message_told() {
+        final SaunaSession stored = save(started(0));
+        sut.save(stored.toldOf(Notice.STARTED)).as(StepVerifier::create).expectNextCount(1).verifyComplete();
+
+        sut.save(stored.withPeak(reading(5, "30.00"))).as(StepVerifier::create).expectNextCount(1).verifyComplete();
+
+        sut.open().as(StepVerifier::create)
+            .assertNext(open -> assertThat(open.told()).containsExactly(Notice.STARTED))
+            .verifyComplete();
+    }
+
+    //a row inserted without the flags (as by 0.3.0 while V4 is applied) is told nothing yet by the default
+    @Test
+    void should_insert_a_row_without_the_flags_as_told_nothing() {
+        databaseClient.sql("""
+                INSERT INTO sauna_session (started_at, start_temperature, peak_temperature, peak_at)
+                VALUES (:at, 2, 3, :at)
+                """)
+            .bind("at", local(0))
+            .then().as(StepVerifier::create)
+            .verifyComplete();
+
+        sut.open().as(StepVerifier::create)
+            .assertNext(open -> assertThat(open.told()).isEmpty())
             .verifyComplete();
     }
 

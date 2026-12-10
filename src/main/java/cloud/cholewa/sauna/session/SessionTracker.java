@@ -1,15 +1,21 @@
 package cloud.cholewa.sauna.session;
 
+import cloud.cholewa.home.model.HouseholdNotification;
+import cloud.cholewa.home.model.RoomName;
 import cloud.cholewa.sauna.config.SessionProperties;
 import cloud.cholewa.sauna.error.NoSessionException;
+import cloud.cholewa.sauna.household.HouseholdNotifier;
 import cloud.cholewa.sauna.probe.CabinReading;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
+import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 
 import java.time.Clock;
 import java.time.Duration;
+import java.time.Instant;
+import java.time.LocalDateTime;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -24,7 +30,15 @@ import java.util.concurrent.atomic.AtomicReference;
  * session, the last one that may be reopened and the stored readings of the windows - so a restart neither loses nor
  * doubles a session. Until that read succeeded the service knows no session; it is tried again with the next reading.
  * <p>
- * A reading never fails nor stalls the pass of the probe: bounded at {@link #LIMIT}, every error logged and swallowed.
+ * After each reading, in a turn of the lane of its own, the household is told what is due of the open session
+ * ({@link SessionRules#due}, HAS-594): each notice once a session, marked told in memory once the broker confirmed it
+ * and stored on the row - a flag whose write failed is written with the next change of the row (the update never
+ * clears one). A notice the broker did not confirm is tried again with the next reading. A told notice whose flag never
+ * reached the database (a write failed, then the pod restarted or a store failed before the next change) is told once
+ * more - a duplicate, never a silence.
+ * <p>
+ * A reading never fails nor stalls the pass of the probe: the sessions bounded at {@link #LIMIT}, the notices at
+ * {@link #TELL_LIMIT}, every error logged and swallowed.
  */
 @Slf4j
 @Service
@@ -33,10 +47,18 @@ public class SessionTracker {
 
     //a read back of four statements after a start, or one write - well below the bound of the pass of the probe
     static final Duration LIMIT = Duration.ofSeconds(5);
+    //at most two notices of a few seconds each (a write of a flag cut off is stored with the next change of the row);
+    //with the read, LIMIT and the notice of the silence monitor within the bound of the pass of the probe
+    static final Duration TELL_LIMIT = Duration.ofSeconds(6);
+
+    //the household notification of the sauna: told as "Sauna" whatever the subject; the cabin probe in the registry
+    static final String SUBJECT = "Sauna";
+    static final long PROBE_DEVICE_ID = 138L;
 
     private final SessionRules rules;
     private final SessionRepository repository;
     private final SessionProperties properties;
+    private final HouseholdNotifier notifier;
     private final Clock clock;
 
     private final SerialLane lane = new SerialLane();
@@ -47,7 +69,8 @@ public class SessionTracker {
     public Mono<Void> observe(final CabinReading reading) {
         return lane.run(() -> follow(reading))
             .timeout(LIMIT)
-            .onErrorResume(this::notTracked);
+            .onErrorResume(this::notTracked)
+            .then(tellDue(reading));
     }
 
     //the open session closed now by something outside the cabin; NoSessionException without one. A failed store is the
@@ -59,6 +82,75 @@ public class SessionTracker {
     //the open session as this pod knows it; empty while idle and before the database was read
     public Optional<SaunaSession> open() {
         return Optional.ofNullable(tracking.get()).map(Tracking::open);
+    }
+
+    //deferred by the lane: what is due is read from what the reading left
+    private Mono<Void> tellDue(final CabinReading reading) {
+        return lane.run(() -> tellAll(reading))
+            .timeout(TELL_LIMIT)
+            .onErrorResume(this::notTold);
+    }
+
+    //one after the other, in the order of the rules, and none after one not told: a start before its readiness
+    private Mono<Void> tellAll(final CabinReading reading) {
+        return Mono.justOrEmpty(tracking.get())
+            .flatMapMany(known -> due(known, reading))
+            .concatMap(notice -> tell(notice, reading))
+            .takeWhile(Boolean::booleanValue)
+            .then();
+    }
+
+    private Flux<Notice> due(final Tracking known, final CabinReading reading) {
+        return Flux.fromIterable(rules.due(known, reading.at()));
+    }
+
+    //true once told; the open session as memory holds it now - a notice before it may have changed it
+    private Mono<Boolean> tell(final Notice notice, final CabinReading reading) {
+        return Mono.justOrEmpty(open())
+            .filterWhen(session -> notifier.tell(notification(notice, session, reading)))
+            .flatMap(session -> told(session, notice))
+            .defaultIfEmpty(false);
+    }
+
+    private Mono<Boolean> told(final SaunaSession session, final Notice notice) {
+        final SaunaSession told = session.toldOf(notice);
+        tracking.updateAndGet(known -> known != null ? known.stored(told) : null);
+        return repository.save(told)
+            .thenReturn(true)
+            .onErrorResume(failure -> toldNotStored(notice, failure));
+    }
+
+    //told all the same: kept in memory, and the flag goes to the database with the next change of the row
+    private Mono<Boolean> toldNotStored(final Notice notice, final Throwable failure) {
+        log.warn("The household was told {} of the session of the sauna, its flag is stored with the next change: {}",
+            notice.event().getValue(), failure.toString());
+        return Mono.just(true);
+    }
+
+    private Mono<Void> notTold(final Throwable failure) {
+        log.warn("The household was not told of the session of the sauna this time, tried again with the next reading: "
+            + "{}", failure.toString());
+        return Mono.empty();
+    }
+
+    //the cabin at the event: the reading of the start, or the one that showed it ready or stalled
+    private HouseholdNotification notification(final Notice notice, final SaunaSession session,
+                                               final CabinReading reading) {
+        final boolean started = notice == Notice.STARTED;
+        final Instant at = switch (notice) {
+            case STARTED -> session.startedAt();
+            case READY -> session.readyAt();
+            case STALLED -> reading.at();
+        };
+        return HouseholdNotification.builder()
+            .event(notice.event())
+            .subject(SUBJECT)
+            .deviceId(PROBE_DEVICE_ID)
+            .occurredAt(LocalDateTime.ofInstant(at, clock.getZone()))
+            .reminder(0)
+            .room(RoomName.SAUNA)
+            .temperature((started ? session.startTemperature() : reading.celsius()).doubleValue())
+            .build();
     }
 
     private Mono<Void> follow(final CabinReading reading) {
