@@ -83,6 +83,9 @@ sauna:
     stalled-after: 20m
     # after an end other than by cooling, a rise reopens the same session while the cabin has not fallen below this (C)
     rearm-below: 50
+    # after ready, a session whose entrance door was heard ends once the door stayed silent this long and the cabin made
+    # no new maximum in that time (HAS-605); ended at the last door report. On 7.12 the last report 21:18, ended 22:03
+    door-silent: 45m
   # the preheat plug of the vestibule (HAS-595): the Plus Plug S SAUNA PREHEAT that feeds the fan heater, read every
   # 30 s and switched by hand from the dashboard. No default for the address on purpose: cholewa.required-properties
   # refuses the start without the variable. A bare number of a duration is minutes

@@ -16,7 +16,8 @@ review - the owner had Claude scaffold the service (HAS-591) and reviews it in I
 
 ## Role in the system
 
-- Is called by: through `api-gateway-service` (`/home/sauna/**`, from HAS-597) - the dashboard.
+- Is called by: through `api-gateway-service` (`/home/sauna/**`, from HAS-597) - the dashboard; since HAS-605 the
+  entrance door sensor of the sauna building (`GET /home/sauna/events/gen1`, its action URLs).
 - Calls: the probe of the cabin over HTTP on the LAN (since HAS-592; `ShellyGen1Client`, `GET /status` every 30 s);
   `database-service` for the household profiles (since HAS-593, `GET /home/household/profiles` - the member who ends a
   session by hand, since HAS-595 the preheat by hand too); the preheat plug over HTTP on the LAN (since HAS-595;
@@ -40,7 +41,9 @@ review - the owner had Claude scaffold the service (HAS-591) and reviews it in I
   polled only; its address `sauna.probe.address` from the manifest, variable `sauna-probe-address`, no default); the
   preheat plug SAUNA PREHEAT (a Plus Plug S, Gen2, output 0; `sauna.preheat.address`, variable `sauna-preheat-address`,
   no default). **A second writer of that plug: energy-service** switches it off at once during an outage of the grid
-  and back on after it (its load shedding, one of its nine plugs) - over `Switch.Set` without a timer.
+  and back on after it (its load shedding, one of its nine plugs) - over `Switch.Set` without a timer. The entrance
+  door sensor SAUNA ENTRANCE (a Door/Window 2, Gen1, battery, **not in the registry on purpose**) calls the service
+  (HAS-605) - never polled, it sleeps.
 
 ## Build & run
 
@@ -175,6 +178,26 @@ review - the owner had Claude scaffold the service (HAS-591) and reviews it in I
   moved off the plug**, since the off at the end of a session would cut it (an open item of the epic). The guard of
   HAS-595 stays as it was: a plug drawing above 100 W with no timer and no preheat open is switched off - it supersedes
   the line of HAS-596 that would have taken such a plug as a preheat by hand (owner's decision of 2026-12-10).
+- **The entrance door (HAS-605)**: the sensor calls `GET /home/sauna/events/gen1?event=open|close` (its open and close
+  action URLs, set by the owner's shelly-manager session) - **a `GET` with a side effect by design** (a Gen1 device can
+  only `GET`), an idempotent report of a state; 204, 400 for any other event (`DoorController`). `DoorSensor` stores
+  every report in `sauna_door_event` (V7, `reported_at` the time it arrived - the URL carries none - and `state`
+  open / closed; no retention, a few dozen rows an evening), keeps the last one for `door` in `GET /home/sauna` (left
+  out until the first report; the last stored one read back once with the first read after a start) and gives it to
+  `SessionTracker.heard` - in a turn of its lane (bounded by both limits of the pass of the probe it may wait for), kept
+  for the open session only (`Tracking.doorAt`), left to the read back while the sessions are not known. A store that failed is a WARN and the report counts all the same (a restart
+  forgets it). **The end by the door** (`SessionRules`, rule (c)): after ready, a session whose door was heard since its
+  start - or its reopening - ends once the door stayed silent for `sauna.session.door-silent` (45 min, minutes when
+  bare, 10 min..3 h) and no new maximum came in that time (the silence counts from the later of the last report and the
+  peak); `ended_at` the last report, but never before the readiness (a door last heard while heating ends at
+  `ready_at`), `ended_by` `door`; the cooling is judged first. A session in which the door was never heard (a flat
+  battery - 29 % on 2026-12-07) is left to the cooling. An end by the door is reopened by a rise like an end by hand.
+  After a restart the last stored report counts for the open session when it came after its start and less than
+  `door-silent` ago (the time of a reopening is not stored: an older report may be the one of before an end by the door
+  that a relit fire reopened); a silence that ran out while the pod was down is left to the cooling. Replayed on 7.12
+  with the door log of the Shelly cloud
+  (`src/test/resources/sessions/door-2026-12-07.csv`): the last report 21:18:08, ended at 22:03 instead of 23:07. **No
+  silence alert**: the sensor speaks only on a move. Its two cloud scenes (LIGHT ON, LIGHT COOLING) stay until HAS-606.
 - A migration is rehearsed against a throwaway PostgreSQL in Docker that speaks SSL, never by a local run against
   production - done for V1 (HAS-591) and V2 (HAS-592: the 0.1.0 image applied V1, the new build V2 as a non-owner after
   the grant, over TLS; a second start migrated nothing) and V4 (HAS-594: the 0.3.0 image applied V1-V3, an open row

@@ -28,13 +28,13 @@ class SessionRulesTest {
     //the values of application.yaml
     private final SessionRules sut = new SessionRules(new SessionProperties(
         new BigDecimal("3"), Duration.ofMinutes(10), new BigDecimal("65"), new BigDecimal("62"), Duration.ofMinutes(10),
-        Duration.ofMinutes(90), Duration.ofMinutes(20), new BigDecimal("50")));
+        Duration.ofMinutes(90), Duration.ofMinutes(20), new BigDecimal("50"), Duration.ofMinutes(45)));
 
     //the DoD: 19:22 / 19:44 / 23:07 for 7.12, no false end on the door dips of 29.11 (below 62 C from 20:29 to 20:32),
     //and every idle day of more than a month gives no session
     @Test
     void should_read_the_three_recorded_sessions_and_nothing_on_the_idle_days() {
-        final Replay replay = replay(RecordedCabin.all(), null);
+        final Replay replay = replay(RecordedCabin.all(), null, List.of());
 
         assertThat(replay.sessions()).extracting(SessionRulesTest::summary).containsExactly(
             "28.11 18:32 1.88 ready 28.11 20:16 peak 66.56 at 28.11 20:22 ended 28.11 20:54 by COOLED",
@@ -45,7 +45,8 @@ class SessionRulesTest {
     @Test
     void should_find_no_session_in_a_month_of_idle_readings() {
         final Replay replay = replay(
-            RecordedCabin.between(LocalDateTime.of(2026, 11, 2, 0, 0), LocalDateTime.of(2026, 11, 28, 12, 0)), null);
+            RecordedCabin.between(LocalDateTime.of(2026, 11, 2, 0, 0), LocalDateTime.of(2026, 11, 28, 12, 0)), null,
+            List.of());
 
         assertThat(replay.sessions()).isEmpty();
     }
@@ -54,7 +55,8 @@ class SessionRulesTest {
     @Test
     void should_not_end_a_session_on_the_door_dips() {
         final Replay replay = replay(
-            RecordedCabin.between(LocalDateTime.of(2026, 11, 29, 18, 0), LocalDateTime.of(2026, 11, 29, 22, 0)), null);
+            RecordedCabin.between(LocalDateTime.of(2026, 11, 29, 18, 0), LocalDateTime.of(2026, 11, 29, 22, 0)), null,
+            List.of());
 
         assertThat(replay.sessions()).singleElement().satisfies(session -> {
             assertThat(session.isReady()).isTrue();
@@ -68,11 +70,147 @@ class SessionRulesTest {
     void should_open_no_session_after_an_end_by_hand_while_the_cabin_cools() {
         final Replay replay = replay(
             RecordedCabin.between(LocalDateTime.of(2026, 12, 7, 18, 0), LocalDateTime.of(2026, 12, 8, 3, 0)),
-            house(2026, 12, 7, 21, 20));
+            house(2026, 12, 7, 21, 20), List.of());
 
         assertThat(replay.sessions()).extracting(SessionRulesTest::summary).containsExactly(
             "07.12 19:22 2.31 ready 07.12 19:44 peak 107.94 at 07.12 21:12 ended 07.12 21:20 by DASHBOARD");
         assertThat(replay.lastChange()).isEqualTo(house(2026, 12, 7, 21, 20));
+    }
+
+    //the DoD of HAS-605: the door log of 7.12 replayed with its readings - the last report 21:18:08, the peak 21:12 -
+    //ends the session at 22:03, 45 min of silence later, with ended_at the last report; no new session after it
+    @Test
+    void should_end_the_session_of_7_12_by_the_silence_of_the_door() {
+        final Replay replay = replay(
+            RecordedCabin.between(LocalDateTime.of(2026, 12, 7, 18, 0), LocalDateTime.of(2026, 12, 8, 3, 0)), null,
+            RecordedCabin.door());
+
+        assertThat(replay.sessions()).extracting(SessionRulesTest::summary).containsExactly(
+            "07.12 19:22 2.31 ready 07.12 19:44 peak 107.94 at 07.12 21:12 ended 07.12 21:18 by DOOR");
+        assertThat(replay.sessions().getFirst().endedAt()).isEqualTo(Instant.parse("2026-12-07T20:18:08Z"));
+        assertThat(minute(replay.lastChange())).isEqualTo("07.12 22:03");
+    }
+
+    //the DoD of HAS-605: the same evening without a report of the door - a flat battery - ends by cooling, as before
+    @Test
+    void should_end_a_session_without_door_reports_by_cooling() {
+        final Replay replay = replay(
+            RecordedCabin.between(LocalDateTime.of(2026, 12, 7, 18, 0), LocalDateTime.of(2026, 12, 8, 3, 0)), null,
+            List.of());
+
+        assertThat(replay.sessions()).extracting(SessionRulesTest::summary).containsExactly(
+            "07.12 19:22 2.31 ready 07.12 19:44 peak 107.94 at 07.12 21:12 ended 07.12 23:07 by COOLED");
+    }
+
+    //a report while the sauna is idle is not kept: it says nothing of a session that starts later
+    @Test
+    void should_keep_no_door_report_while_idle() {
+        assertThat(Tracking.IDLE.heard(EVENING)).isEqualTo(Tracking.IDLE);
+    }
+
+    @Test
+    void should_end_a_ready_session_once_the_door_stayed_silent() {
+        Tracking tracking = feed(Tracking.IDLE, "20.00", "40.00", "70.00").next().heard(at(5));
+        for (int minute = 6; minute < 50; minute++) {
+            tracking = sut.next(tracking, reading(minute, "69.00")).next();
+            assertThat(tracking.open()).isNotNull();
+        }
+
+        final Step step = sut.next(tracking, reading(50, "68.00"));
+
+        assertThat(step.changed().endedBy()).isEqualTo(EndedBy.DOOR);
+        assertThat(step.changed().endedAt()).isEqualTo(at(5));
+        assertThat(step.next().open()).isNull();
+        assertThat(step.next().rearmable()).isEqualTo(step.changed());
+    }
+
+    //the cabin still rising: somebody stokes the stove, so the silence counts from the new maximum
+    @Test
+    void should_count_the_silence_of_the_door_from_a_later_new_maximum() {
+        Tracking tracking = feed(Tracking.IDLE, "20.00", "40.00", "70.00").next().heard(at(3));
+        tracking = sut.next(tracking, reading(20, "80.00")).next();
+        for (int minute = 21; minute < 65; minute++) {
+            tracking = sut.next(tracking, reading(minute, "79.00")).next();
+            assertThat(tracking.open()).isNotNull();
+        }
+
+        final Step step = sut.next(tracking, reading(65, "78.00"));
+
+        assertThat(step.changed().endedBy()).isEqualTo(EndedBy.DOOR);
+        assertThat(step.changed().endedAt()).isEqualTo(at(3));
+    }
+
+    //heating: the door rule waits for ready - the readiness is a new maximum, so the silence counts from it - and a door
+    //heard last before ready ends the session at its readiness
+    @Test
+    void should_end_by_the_door_only_after_ready_and_never_before_the_readiness() {
+        Tracking tracking = feed(Tracking.IDLE, "20.00", "40.00").next().heard(at(1));
+        for (int minute = 2; minute < 60; minute++) {
+            tracking = sut.next(tracking, reading(minute, "40.00")).next();
+            assertThat(tracking.open()).isNotNull();
+        }
+        tracking = sut.next(tracking, reading(60, "70.00")).next();
+        assertThat(tracking.open().readyAt()).isEqualTo(at(60));
+        for (int minute = 61; minute < 105; minute++) {
+            tracking = sut.next(tracking, reading(minute, "69.00")).next();
+            assertThat(tracking.open()).isNotNull();
+        }
+
+        final Step step = sut.next(tracking, reading(105, "69.00"));
+
+        assertThat(step.changed().endedBy()).isEqualTo(EndedBy.DOOR);
+        assertThat(step.changed().endedAt()).isEqualTo(at(60));
+    }
+
+    //the cooling is the time the cabin says: below 62 C for 10 min ends by cooling, whatever the door
+    @Test
+    void should_end_by_cooling_before_the_door_when_both_hold() {
+        Tracking tracking = feed(Tracking.IDLE, "20.00", "40.00", "70.00").next().heard(at(30));
+        for (int minute = 40; minute < 50; minute++) {
+            tracking = sut.next(tracking, reading(minute, "61.00")).next();
+        }
+
+        final Step step = sut.next(tracking, reading(50, "60.00"));
+
+        assertThat(step.changed().endedBy()).isEqualTo(EndedBy.COOLED);
+    }
+
+    //a reopened session counts only the door heard after the reopening
+    @Test
+    void should_forget_the_door_of_before_an_end_when_the_session_is_reopened() {
+        final Tracking ready = feed(Tracking.IDLE, "20.00", "40.00", "70.00").next().heard(at(3));
+        final Step ended = sut.end(ready, at(4), EndedBy.DASHBOARD);
+
+        final Step reopened = feed(ended.next().stored(ended.changed().withId(7L)), reading(5, "60.00"),
+            reading(6, "63.00"));
+        Tracking tracking = reopened.next();
+        assertThat(tracking.open()).isNotNull();
+        assertThat(tracking.doorAt()).isNull();
+        for (int minute = 7; minute < 120; minute++) {
+            tracking = sut.next(tracking, reading(minute, "66.00")).next();
+        }
+
+        assertThat(tracking.open()).isNotNull();
+    }
+
+    //after a restart: the last report of the door counts for the open session only when it came after its start and
+    //less than door-silent ago - an older one may be of before an end by the door that a relit fire reopened
+    @Test
+    void should_restore_the_last_report_of_the_door_of_the_open_session() {
+        final SaunaSession open = new SaunaSession(3L, at(-60), new BigDecimal("2.00"), at(-30), new BigDecimal("90.00"),
+            at(-20), null, null);
+
+        assertThat(sut.restore(open, null, List.of(), at(-10), at(0)).doorAt()).isEqualTo(at(-10));
+        assertThat(sut.restore(open, null, List.of(), at(-61), at(0)).doorAt()).isNull();
+        assertThat(sut.restore(open, null, List.of(), at(-10), at(35)).doorAt()).isNull();
+        assertThat(sut.restore(null, null, List.of(), at(-10), at(0)).doorAt()).isNull();
+    }
+
+    @Test
+    void should_keep_the_later_report_of_the_door() {
+        final Tracking open = feed(Tracking.IDLE, "20.00", "40.00").next();
+
+        assertThat(open.heard(at(5)).heard(at(4)).doorAt()).isEqualTo(at(5));
     }
 
     @Test
@@ -195,7 +333,7 @@ class SessionRulesTest {
     //a session ended by cooling is never reopened
     @Test
     void should_never_reopen_a_session_ended_by_cooling() {
-        final Tracking cooled = new Tracking(List.of(), null, null, null, null);
+        final Tracking cooled = new Tracking(List.of(), null, null, null, null, null);
 
         final Step step = feed(cooled, reading(0, "55.00"), reading(1, "58.00"));
 
@@ -218,7 +356,7 @@ class SessionRulesTest {
             at(-20), null, null);
 
         final Tracking tracking = sut.restore(open, null, List.of(reading(2, "61.50"), reading(0, "61.00"),
-            reading(1, "62.10"), reading(3, "61.00")));
+            reading(1, "62.10"), reading(3, "61.00")), null, at(3));
 
         assertThat(tracking.open()).isEqualTo(open);
         assertThat(tracking.belowSince()).isEqualTo(at(2));
@@ -231,9 +369,9 @@ class SessionRulesTest {
         final SaunaSession rearmable = new SaunaSession(3L, at(-60), new BigDecimal("2.00"), at(-30),
             new BigDecimal("90.00"), at(-20), at(-5), EndedBy.DASHBOARD);
 
-        final Tracking tracking = sut.restore(null, rearmable, List.of());
+        final Tracking tracking = sut.restore(null, rearmable, List.of(), null, EVENING);
 
-        assertThat(tracking).isEqualTo(new Tracking(List.of(), null, null, null, rearmable));
+        assertThat(tracking).isEqualTo(new Tracking(List.of(), null, null, null, rearmable, null));
     }
 
     //the DoD of HAS-594: the three recorded sessions replayed give exactly these messages - the stall of 28.11 on its
@@ -348,12 +486,17 @@ class SessionRulesTest {
         return tracking.stored(session);
     }
 
-    private Replay replay(final List<CabinReading> readings, final Instant handEndAt) {
+    //the reports of the door are heard before the first reading at or after them, as the lane of the tracker orders them
+    private Replay replay(final List<CabinReading> readings, final Instant handEndAt, final List<Instant> door) {
         final Map<Instant, SaunaSession> rows = new LinkedHashMap<>();
         Tracking tracking = Tracking.IDLE;
         Instant lastChange = null;
         boolean handEndDone = handEndAt == null;
+        int heard = 0;
         for (final CabinReading reading : readings) {
+            while (heard < door.size() && !door.get(heard).isAfter(reading.at())) {
+                tracking = tracking.heard(door.get(heard++));
+            }
             if (!handEndDone && !reading.at().isBefore(handEndAt)) {
                 final Step end = sut.end(tracking, handEndAt, EndedBy.DASHBOARD);
                 rows.put(end.changed().startedAt(), end.changed());

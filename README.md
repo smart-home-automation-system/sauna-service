@@ -74,14 +74,26 @@ and drives the preheat plug of the vestibule (HAS-595, HAS-596):
   outage, the button, the Shelly app - is switched off once and told on the technical channel; the camera the plug
   feeds today is never cut by it.
 
+and hears the entrance door of the sauna building (HAS-605):
+
+- Its Shelly Door/Window 2 (Gen1, battery) calls `GET /home/sauna/events/gen1?event=open|close` on every opening and
+  closing; each report is a row of `sauna_door_event` (its time and the state) and the state of the door in
+  `GET /home/sauna`.
+- The door is the one sign that people still use the sauna: after ready, a session whose door was heard ends once the
+  door stayed silent for 45 min and the cabin made no new maximum in that time - ended at the last report of the door
+  (on 7.12 the last report 21:18, the session ended at 22:03 instead of 23:07 by cooling). A session in which the door
+  was never heard (a flat battery) is left to the cooling.
+- No silence of the sensor is alerted: it speaks only on a move.
+
 - Its own database `home-automation-sauna` (pool 2), migrated by Flyway - V1 an empty baseline, V2 the table
   `cabin_temperature`, V3 the table `sauna_session`, V4 what the household was told of each session, V5 the table `sauna_preheat`,
-  V6 the switch of its automation.
+  V6 the switch of its automation, V7 the table `sauna_door_event`.
 - One broker connection, to the virtual host `/notification`, for the `NotificationPublisher` of `cholewa-commons` (the
   technical channel and the household events); nothing is consumed - the devices are read over HTTP.
 - Calls `database-service` for the household profiles (the end of a session and the preheat by hand), and
   `energy-service` for its load shedding (`GET /home/energy/status`, only when the automation is about to switch on).
-- Base path `/home/sauna`; routed by `api-gateway-service` from HAS-597.
+- Base path `/home/sauna`; routed by `api-gateway-service` from HAS-597 (`/sauna/**`, every method - the door sensor
+  reaches `/events/gen1` through it).
 - Spring Boot 4.2.0, Java 21; `cholewa-commons` 2.0.0, `smart-home-sdk` 1.31.0, `shelly-client` 2.9.0.
 
 ## API
@@ -90,12 +102,13 @@ Base path `/home/sauna`. The date-times are wall-clock time of the house.
 
 | Method | Path | Description |
 |---|---|---|
-| GET | `/home/sauna` | The cabin now: `temperature` (C) and `measuredAt` of the last reading - left out while there is none - and `stale` (no reading for 3 min, or none at all); `session` while one is open - `state` (`heating` / `ready`), `startedAt`, `readyAt`, `peak`; `preheat`, always there - `reachable` (the plug answered within 2 min), `on` and `power` (W) left out while it is not reachable, `safetyOffAt` while a timer of the plug runs, and of the open preheat `since`, `reason` (`manual` / `session`) and `endsAt` (a preheat by hand with no session); `preheat.automation` - `enabled` (its switch, left out until read) and `automatic` (false while it only decides and logs). |
+| GET | `/home/sauna` | The cabin now: `temperature` (C) and `measuredAt` of the last reading - left out while there is none - and `stale` (no reading for 3 min, or none at all); `session` while one is open - `state` (`heating` / `ready`), `startedAt`, `readyAt`, `peak`; `preheat`, always there - `reachable` (the plug answered within 2 min), `on` and `power` (W) left out while it is not reachable, `safetyOffAt` while a timer of the plug runs, and of the open preheat `since`, `reason` (`manual` / `session`) and `endsAt` (a preheat by hand with no session); `preheat.automation` - `enabled` (its switch, left out until read) and `automatic` (false while it only decides and logs); `door` - `state` (`open` / `closed`) and `changedAt` of the last report of the entrance door, left out until its first report. |
 | GET | `/home/sauna/temperature/history?from=&to=` | The cabin temperature over `[from, to)` (`yyyy-MM-ddTHH:mm:ss`, at most 31 days) in buckets of `bucketSeconds` - 60 up to 12 h, 300 up to 2 days, 1800 up to 8 days, 7200 beyond: `points` of `at`, `avg`, `min`, `max`, one per bucket holding a stored reading. 400 `INVALID_RANGE` for a range it does not answer. |
 | POST | `/home/sauna/session/end?source=dashboard&member=` | Ends the open session now, for a named member of the household: 202; 409 `NO_SESSION` without an open session, 400 `UNKNOWN_MEMBER`, 503 `REGISTRY_UNAVAILABLE` when the profiles cannot be read. |
 | POST | `/home/sauna/preheat?state=on\|off&source=dashboard&member=` | Switches the preheat plug on (with its safety timer of 2 h 15 min) or off, sent once, for a named member of the household: 202 once the plug took it and the preheat is stored; 400 `INVALID_STATE`, 400 `UNKNOWN_MEMBER`, 503 `REGISTRY_UNAVAILABLE`, 503 `PREHEAT_UNREACHABLE` when the plug did not take it. |
 | PUT | `/home/sauna/preheat/automation` | The switch of the automation of the preheat, body `{"enabled": true\|false}`: 200 with `enabled` and `automatic` as stored; 400 `INVALID_AUTOMATION` without the value. |
 | GET | `/home/sauna/sessions?from=&to=` | The sessions started within `[from, to)` (at most 366 days): `startedAt`, `startTemperature`, `readyAt`, `peak`, `peakAt`, `endedAt`, `endedBy` (`dashboard`, `lights`, `door`, `cooled`, `abandoned`) - what is not known yet left out. 400 `INVALID_RANGE`. |
+| GET | `/home/sauna/events/gen1?event=open\|close` | The action URLs of the entrance door sensor (Gen1): 204 once the report is taken; 400 for any other event. A `GET` with a side effect by design - a Gen1 device can only `GET` - an idempotent report of a state. |
 | GET | `/home/sauna/statistics` | Per month and in total: `sessions`, `averageSecondsToReady`, `averageSeconds`, `averagePeak`, `highestPeak`. |
 
 ## Run locally
@@ -115,7 +128,7 @@ and publishes into the `dev` queues.
 mvn verify
 ```
 
-JDK 21 and a running Docker: the repository tests of `cabin_temperature` and `sauna_session` run against a PostgreSQL in a container
+JDK 21 and a running Docker: the repository tests of `cabin_temperature`, `sauna_session`, `sauna_preheat`, the switch of its automation and `sauna_door_event` run against a PostgreSQL in a container
 (Testcontainers).
 
 ## Release

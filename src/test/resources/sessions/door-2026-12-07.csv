@@ -1,0 +1,26 @@
+# the entrance door of the sauna building (SAUNA ENTRANCE, a Shelly Door/Window 2) on the evening of 2026-12-07, as the
+# Shelly cloud logged its reports - the time the sensor reported, wall-clock time of the house. Every report was a wake
+# of the sensor on a move (or on a change of its temperature); the cloud kept the state it read at the wake
+reported_at,state
+2026-12-07T18:21:40,closed
+2026-12-07T19:12:13,closed
+2026-12-07T19:16:32,closed
+2026-12-07T19:20:13,closed
+2026-12-07T19:21:45,closed
+2026-12-07T19:25:29,closed
+2026-12-07T19:33:06,open
+2026-12-07T19:45:24,closed
+2026-12-07T19:48:33,closed
+2026-12-07T20:16:56,closed
+2026-12-07T20:19:53,closed
+2026-12-07T20:25:44,closed
+2026-12-07T20:40:25,closed
+2026-12-07T20:46:15,closed
+2026-12-07T20:57:54,closed
+2026-12-07T20:59:12,closed
+2026-12-07T21:01:12,closed
+2026-12-07T21:14:56,closed
+2026-12-07T21:16:08,closed
+2026-12-07T21:18:08,closed
+2026-12-07T22:42:39,closed
+2026-12-07T23:41:48,closed

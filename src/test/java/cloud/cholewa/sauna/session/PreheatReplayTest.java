@@ -37,7 +37,7 @@ class PreheatReplayTest {
     //the values of application.yaml
     private final SessionRules sessions = new SessionRules(new SessionProperties(
         new BigDecimal("3"), Duration.ofMinutes(10), new BigDecimal("65"), new BigDecimal("62"), Duration.ofMinutes(10),
-        Duration.ofMinutes(90), Duration.ofMinutes(20), new BigDecimal("50")));
+        Duration.ofMinutes(90), Duration.ofMinutes(20), new BigDecimal("50"), Duration.ofMinutes(45)));
     private final PreheatRules preheat = new PreheatRules(new PreheatProperties("192.0.2.43", Duration.ofHours(2),
         SAFETY, Duration.ofHours(1), true));
 

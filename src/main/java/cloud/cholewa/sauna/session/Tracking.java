@@ -18,19 +18,31 @@ import java.util.List;
  *                   {@code null} while idle, and then the peak of the session counts
  * @param rearmable  the last session, ended other than by cooling while the cabin has not yet fallen below
  *                   sauna.session.rearm-below - a rise of the start rule reopens it; {@code null} otherwise
+ * @param doorAt     the last report of the entrance door heard since the open session started or was reopened
+ *                   (HAS-605); {@code null} while idle and while the door was not heard in it
  */
 record Tracking(
     List<CabinReading> recent,
     SaunaSession open,
     Instant belowSince,
     Instant quietSince,
-    SaunaSession rearmable
+    SaunaSession rearmable,
+    Instant doorAt
 ) {
 
-    static final Tracking IDLE = new Tracking(List.of(), null, null, null, null);
+    static final Tracking IDLE = new Tracking(List.of(), null, null, null, null, null);
 
     Tracking {
         recent = List.copyOf(recent);
+    }
+
+    //the door heard now: kept only while a session is open, the later report kept
+    Tracking heard(final Instant at) {
+        if (open == null) {
+            return this;
+        }
+        return new Tracking(recent, open, belowSince, quietSince, rearmable,
+            doorAt != null && doorAt.isAfter(at) ? doorAt : at);
     }
 
     //the stored row in place of the session it was written for - an insert gives the row its id
@@ -39,6 +51,7 @@ record Tracking(
             written.isSameAs(open) ? written : open,
             belowSince,
             quietSince,
-            written.isSameAs(rearmable) ? written : rearmable);
+            written.isSameAs(rearmable) ? written : rearmable,
+            doorAt);
     }
 }

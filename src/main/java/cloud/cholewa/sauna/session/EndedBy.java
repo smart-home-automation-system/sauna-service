@@ -4,9 +4,9 @@ import java.util.Arrays;
 
 /**
  * What ended a session of the sauna (HAS-593) - the column {@code ended_by} of {@code sauna_session} and the field
- * {@code endedBy} of the sessions read, by its {@link #value()}. Only {@link #DASHBOARD}, {@link #COOLED} and
- * {@link #ABANDONED} are given today; the cabin light switched off by somebody ({@link #LIGHTS}, HAS-606) and the
- * entrance door left silent ({@link #DOOR}, HAS-605) come later and are in the check of the table already.
+ * {@code endedBy} of the sessions read, by its {@link #value()}. {@link #DASHBOARD}, {@link #DOOR} (since HAS-605),
+ * {@link #COOLED} and {@link #ABANDONED} are given today; the cabin light switched off by somebody ({@link #LIGHTS},
+ * HAS-606) comes later and is in the check of the table already.
  */
 public enum EndedBy {
 
@@ -14,7 +14,7 @@ public enum EndedBy {
     DASHBOARD("dashboard"),
     //the cabin light switched off by somebody, after ready (HAS-606)
     LIGHTS("lights"),
-    //the entrance door silent for long, after ready (HAS-605)
+    //after ready, the entrance door silent for sauna.session.door-silent and no new maximum in that time (HAS-605)
     DOOR("door"),
     //after ready, the cabin below sauna.session.end-below for sauna.session.end-after
     COOLED("cooled"),

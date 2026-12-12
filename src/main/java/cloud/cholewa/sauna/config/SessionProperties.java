@@ -30,6 +30,9 @@ import java.time.temporal.ChronoUnit;
  *                       (HAS-594) - once a session; shorter than {@code abandonedAfter}
  * @param rearmBelow     after an end other than by cooling, a rise of the start rule reopens the same session while the
  *                       cabin has not fallen below this (C); below it a rise is a new session
+ * @param doorSilent     after ready, a session whose entrance door was heard ends once the door stayed silent this long
+ *                       and the cabin made no new maximum in that time (HAS-605) - 7.12: the last report 21:18, ended at
+ *                       22:03
  */
 @Validated
 @ConfigurationProperties(prefix = "sauna.session")
@@ -41,7 +44,8 @@ public record SessionProperties(
     @NotNull @DurationMin(minutes = 1) @DurationMax(minutes = 60) @DurationUnit(ChronoUnit.MINUTES) Duration endAfter,
     @NotNull @DurationMin(minutes = 10) @DurationMax(hours = 6) @DurationUnit(ChronoUnit.MINUTES) Duration abandonedAfter,
     @NotNull @DurationMin(minutes = 5) @DurationMax(hours = 3) @DurationUnit(ChronoUnit.MINUTES) Duration stalledAfter,
-    @NotNull @DecimalMin("20") @DecimalMax("120") BigDecimal rearmBelow
+    @NotNull @DecimalMin("20") @DecimalMax("120") BigDecimal rearmBelow,
+    @NotNull @DurationMin(minutes = 10) @DurationMax(hours = 3) @DurationUnit(ChronoUnit.MINUTES) Duration doorSilent
 ) {
 
     //a session could never end by cooling right after it got ready, or never be rearmed, with the bounds the other way
