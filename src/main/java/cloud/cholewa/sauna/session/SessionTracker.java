@@ -3,6 +3,8 @@ package cloud.cholewa.sauna.session;
 import cloud.cholewa.home.model.HouseholdNotification;
 import cloud.cholewa.home.model.RoomName;
 import cloud.cholewa.sauna.config.SessionProperties;
+import cloud.cholewa.sauna.door.DoorReport;
+import cloud.cholewa.sauna.door.DoorReportRepository;
 import cloud.cholewa.sauna.error.NoSessionException;
 import cloud.cholewa.sauna.household.HouseholdNotifier;
 import cloud.cholewa.sauna.probe.CabinReading;
@@ -16,6 +18,7 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDateTime;
+import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -39,6 +42,10 @@ import java.util.concurrent.atomic.AtomicReference;
  * <p>
  * A reading never fails nor stalls the pass of the probe: the sessions bounded at {@link #LIMIT}, the notices at
  * {@link #TELL_LIMIT}, every error logged and swallowed.
+ * <p>
+ * A report of the entrance door (HAS-605) is kept for the open session in a turn of the lane ({@link #heard}); it ends
+ * nothing by itself - the end by the door is decided with the next reading. While the sessions are not known it is
+ * left out: the read back takes the last stored report of the door.
  */
 @Slf4j
 @Service
@@ -57,6 +64,7 @@ public class SessionTracker {
 
     private final SessionRules rules;
     private final SessionRepository repository;
+    private final DoorReportRepository doorRepository;
     private final SessionProperties properties;
     private final HouseholdNotifier notifier;
     private final Clock clock;
@@ -77,6 +85,16 @@ public class SessionTracker {
     //caller's error - the session stays open
     public Mono<SaunaSession> end(final EndedBy by) {
         return lane.run(() -> endNow(by));
+    }
+
+    //a report of the entrance door at this time (HAS-605): kept for the open session; never fails. Its own work is in
+    //memory - the bound covers the wait for a pass of the probe before it in the lane, which is bounded by both of its
+    //limits
+    public Mono<Void> heard(final Instant at) {
+        return lane.run(() -> Mono.fromRunnable(() -> tracking.updateAndGet(known -> heardBy(known, at))))
+            .timeout(LIMIT.plus(TELL_LIMIT))
+            .onErrorResume(this::notHeard)
+            .then();
     }
 
     //the open session as this pod knows it; empty while idle and before the database was read
@@ -202,7 +220,28 @@ public class SessionTracker {
             : properties.endAfter();
         return repository.readingsSince(clock.instant().minus(window))
             .collectList()
-            .map(readings -> rules.restore(open, rearmable, readings));
+            .flatMap(readings -> restoreFrom(open, rearmable, readings));
+    }
+
+    //the last report of the door, read only for an open session - after the readings, one statement after the other
+    private Mono<Tracking> restoreFrom(final SaunaSession open, final SaunaSession rearmable,
+                                       final List<CabinReading> readings) {
+        return Mono.justOrEmpty(open)
+            .flatMap(session -> doorRepository.last())
+            .map(DoorReport::at)
+            .map(Optional::of)
+            .defaultIfEmpty(Optional.empty())
+            .map(lastDoor -> rules.restore(open, rearmable, readings, lastDoor.orElse(null), clock.instant()));
+    }
+
+    //unknown stays unknown: the read back takes the stored report
+    private static Tracking heardBy(final Tracking known, final Instant at) {
+        return known != null ? known.heard(at) : null;
+    }
+
+    private Mono<Void> notHeard(final Throwable failure) {
+        log.warn("A report of the entrance door was not kept for the session of the sauna: {}", failure.toString());
+        return Mono.empty();
     }
 
     private void restored(final Tracking restored) {

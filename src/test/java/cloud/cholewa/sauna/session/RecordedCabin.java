@@ -19,12 +19,14 @@ import java.util.Objects;
 
 //The cabin of the sauna as heating-service stored it from 2026-11-02 to 2026-12-09 (sessions/cabin-...csv): the
 //Shelly 1 with the add-on read every minute and a row stored on a change. Replayed as the poll saw it - every row, then
-//its value again every minute until the next row - in the zone of the house
+//its value again every minute until the next row - in the zone of the house. Beside it the reports of the entrance
+//door on the evening of 7.12 as the Shelly cloud logged them (sessions/door-2026-12-07.csv, HAS-605)
 final class RecordedCabin {
 
     static final ZoneId HOUSE = ZoneId.of("Europe/Warsaw");
 
     private static final String FIXTURE = "/sessions/cabin-2026-11-02-to-12-09.csv";
+    private static final String DOOR = "/sessions/door-2026-12-07.csv";
     private static final Duration POLL = Duration.ofMinutes(1);
 
     private RecordedCabin() {
@@ -43,6 +45,14 @@ final class RecordedCabin {
         return everyMinute();
     }
 
+    //the times of the reports of the door on 7.12, the oldest first
+    static List<Instant> door() {
+        return lines(DOOR).stream()
+            .filter(line -> !line.startsWith("reported_at"))
+            .map(line -> LocalDateTime.parse(line.split(",")[0]).atZone(HOUSE).toInstant())
+            .toList();
+    }
+
     private static List<CabinReading> everyMinute() {
         final List<CabinReading> rows = rows();
         final List<CabinReading> polled = new ArrayList<>();
@@ -57,11 +67,18 @@ final class RecordedCabin {
     }
 
     private static List<CabinReading> rows() {
-        try (InputStream stream = Objects.requireNonNull(RecordedCabin.class.getResourceAsStream(FIXTURE));
+        return lines(FIXTURE).stream()
+            .filter(line -> !line.startsWith("measured_at"))
+            .map(RecordedCabin::reading)
+            .toList();
+    }
+
+    //the lines of a fixture without its comments
+    private static List<String> lines(final String fixture) {
+        try (InputStream stream = Objects.requireNonNull(RecordedCabin.class.getResourceAsStream(fixture));
              BufferedReader reader = new BufferedReader(new InputStreamReader(stream, StandardCharsets.UTF_8))) {
             return reader.lines()
-                .filter(line -> !line.startsWith("#") && !line.startsWith("measured_at"))
-                .map(RecordedCabin::reading)
+                .filter(line -> !line.startsWith("#"))
                 .toList();
         } catch (final IOException e) {
             throw new UncheckedIOException(e);

@@ -45,7 +45,7 @@ class SaunaControllerTest {
     @Test
     void should_answer_the_temperature_of_the_cabin() {
         when(saunaService.state()).thenReturn(Mono.just(
-            new SaunaReply(new BigDecimal("64.13"), LocalDateTime.of(2026, 12, 9, 20, 0, 15), false, null, null)));
+            new SaunaReply(new BigDecimal("64.13"), LocalDateTime.of(2026, 12, 9, 20, 0, 15), false, null, null, null)));
 
         webTestClient.get().uri("/")
             .exchange()
@@ -58,7 +58,7 @@ class SaunaControllerTest {
     //a value not known is left out, never sent as a default
     @Test
     void should_leave_out_what_is_not_known() {
-        when(saunaService.state()).thenReturn(Mono.just(new SaunaReply(null, null, true, null, null)));
+        when(saunaService.state()).thenReturn(Mono.just(new SaunaReply(null, null, true, null, null, null)));
 
         webTestClient.get().uri("/")
             .exchange()
@@ -68,12 +68,26 @@ class SaunaControllerTest {
                 """, true);
     }
 
+    //HAS-605: the entrance door as it last reported
+    @Test
+    void should_answer_the_door() {
+        when(saunaService.state()).thenReturn(Mono.just(new SaunaReply(null, null, true, null, null,
+            new SaunaReply.Door("closed", LocalDateTime.of(2026, 12, 7, 21, 18, 8)))));
+
+        webTestClient.get().uri("/")
+            .exchange()
+            .expectStatus().isOk()
+            .expectBody().json("""
+                {"stale": true, "door": {"state": "closed", "changedAt": "2026-12-07T21:18:08"}}
+                """, true);
+    }
+
     //HAS-593: the open session, readyAt left out while heating
     @Test
     void should_answer_the_open_session() {
         when(saunaService.state()).thenReturn(Mono.just(new SaunaReply(new BigDecimal("41.00"),
             LocalDateTime.of(2026, 12, 9, 20, 0, 15), false, new SaunaReply.Session("heating",
-            LocalDateTime.of(2026, 12, 9, 19, 22, 43), null, new BigDecimal("41.25")), null)));
+            LocalDateTime.of(2026, 12, 9, 19, 22, 43), null, new BigDecimal("41.25")), null, null)));
 
         webTestClient.get().uri("/")
             .exchange()
@@ -89,7 +103,7 @@ class SaunaControllerTest {
     void should_answer_the_preheat_plug() {
         when(saunaService.state()).thenReturn(Mono.just(new SaunaReply(null, null, true, null,
             new SaunaReply.Preheat(true, true, new BigDecimal("1845.2"), LocalDateTime.of(2026, 12, 9, 22, 5),
-                LocalDateTime.of(2026, 12, 9, 19, 50), "manual", LocalDateTime.of(2026, 12, 9, 21, 50), new SaunaReply.Automation(true, false)))));
+                LocalDateTime.of(2026, 12, 9, 19, 50), "manual", LocalDateTime.of(2026, 12, 9, 21, 50), new SaunaReply.Automation(true, false)), null)));
 
         webTestClient.get().uri("/")
             .exchange()
@@ -105,7 +119,7 @@ class SaunaControllerTest {
     @Test
     void should_answer_a_plug_that_does_not_answer_as_not_reachable_only() {
         when(saunaService.state()).thenReturn(Mono.just(new SaunaReply(null, null, true, null,
-            new SaunaReply.Preheat(false, null, null, null, null, null, null, new SaunaReply.Automation(null, false)))));
+            new SaunaReply.Preheat(false, null, null, null, null, null, null, new SaunaReply.Automation(null, false)), null)));
 
         webTestClient.get().uri("/")
             .exchange()

@@ -21,7 +21,11 @@ import java.util.List;
  *     (7.12: below 62 C from 22:57, ended 23:07);</li>
  *     <li>abandoned - a session never ready ends after abandoned-after without a new maximum, counted from its reopening
  *     when that came later;</li>
- *     <li>an end from outside (the dashboard today, the lights and the door later) closes the open session at once; while
+ *     <li>the end by the door (HAS-605) - after ready, a session whose entrance door was heard ends once the door stayed
+ *     silent for door-silent and the cabin made no new maximum in that time; ended at the last report of the door (at
+ *     the readiness when the door was last heard before it), decided when the silence is over (7.12: the last report
+ *     21:18, ended 22:03). A session in which the door was never heard - a flat battery - is left to the other rules;</li>
+ *     <li>an end from outside (the dashboard today, the lights later) closes the open session at once; while
  *     the cabin has not fallen below rearm-below since, a rise of the start rule reopens that same session - the cabin
  *     is still hot - and below it a rise is a new session. An end by cooling is never reopened.</li>
  * </ul>
@@ -39,14 +43,15 @@ public class SessionRules {
 
         if (tracking.open() != null) {
             return progress(new Tracking(recent, tracking.open(), tracking.belowSince(), tracking.quietSince(),
-                rearmable), reading);
+                rearmable, tracking.doorAt()), reading);
         }
         if (!rises(recent, reading)) {
-            return Step.unchanged(new Tracking(recent, null, null, null, rearmable));
+            return Step.unchanged(new Tracking(recent, null, null, null, rearmable, null));
         }
-        //a reopened session gets the whole time of the abandoned rule again from the rise that reopened it
+        //a reopened session gets the whole time of the abandoned rule again from the rise that reopened it, and the door
+        //rule counts only the door heard after it
         final SaunaSession session = rearmable != null ? rearmable.reopened() : SaunaSession.started(reading);
-        final Step step = progress(new Tracking(recent, session, null, reading.at(), null), reading);
+        final Step step = progress(new Tracking(recent, session, null, reading.at(), null, null), reading);
         return step.changed() != null ? step : new Step(step.next(), session);
     }
 
@@ -82,15 +87,21 @@ public class SessionRules {
     }
 
     //what is known after a start of the pod: the open session and the last one that may be reopened, read from the
-    //database, and the stored readings since the last end within the windows of the rules - below end-below since the
-    //first of the trailing readings below it
-    Tracking restore(final SaunaSession open, final SaunaSession rearmable, final List<CabinReading> readings) {
+    //database, the stored readings since the last end within the windows of the rules - below end-below since the
+    //first of the trailing readings below it - and the last report of the door, counted for the open session when it
+    //came after its start and less than door-silent ago: the time of a reopening is not stored, and an older report may
+    //be the one of before an end by the door that a relit fire reopened. A silence that ran out while the pod was down
+    //is left to the cooling
+    Tracking restore(final SaunaSession open, final SaunaSession rearmable, final List<CabinReading> readings,
+                     final Instant lastDoor, final Instant now) {
         final List<CabinReading> ordered = readings.stream().sorted(Comparator.comparing(CabinReading::at)).toList();
         final Instant belowSince = open != null && open.isReady() ? belowSince(ordered) : null;
         final List<CabinReading> recent = ordered.isEmpty()
             ? List.of()
             : window(ordered.subList(0, ordered.size() - 1), ordered.getLast());
-        return new Tracking(recent, open, belowSince, null, open != null ? null : rearmable);
+        final Instant doorAt = open != null && lastDoor != null && !lastDoor.isBefore(open.startedAt())
+            && now.isBefore(lastDoor.plus(properties.doorSilent())) ? lastDoor : null;
+        return new Tracking(recent, open, belowSince, null, open != null ? null : rearmable, doorAt);
     }
 
     private Step progress(final Tracking tracking, final CabinReading reading) {
@@ -98,23 +109,38 @@ public class SessionRules {
         final SaunaSession session = readyIfAbove(peakIfHigher(before, reading), reading);
 
         if (session.isReady()) {
-            final Instant belowSince = below(reading) ? firstOf(tracking.belowSince(), reading.at()) : null;
-            return belowSince != null && lasted(belowSince, reading.at(), properties.endAfter())
-                ? ended(session.endedAt(reading.at(), EndedBy.COOLED))
-                : changed(new Tracking(tracking.recent(), session, belowSince, null, tracking.rearmable()), before,
-                    session);
+            return progressReady(tracking, before, session, reading);
         }
         final Instant quietSince = laterOf(tracking.quietSince(), session.peakAt());
         return lasted(quietSince, reading.at(), properties.abandonedAfter())
             ? ended(session.endedAt(reading.at(), EndedBy.ABANDONED))
-            : changed(new Tracking(tracking.recent(), session, null, quietSince, tracking.rearmable()), before,
-                session);
+            : changed(new Tracking(tracking.recent(), session, null, quietSince, tracking.rearmable(),
+                tracking.doorAt()), before, session);
+    }
+
+    //the end by cooling first: it is the time the cabin says; then the silence of the door
+    private Step progressReady(final Tracking tracking, final SaunaSession before, final SaunaSession session,
+                               final CabinReading reading) {
+        final Instant belowSince = below(reading) ? firstOf(tracking.belowSince(), reading.at()) : null;
+        if (belowSince != null && lasted(belowSince, reading.at(), properties.endAfter())) {
+            return ended(session.endedAt(reading.at(), EndedBy.COOLED));
+        }
+        if (doorSilent(tracking.doorAt(), session, reading.at())) {
+            return ended(session.endedAt(laterOf(tracking.doorAt(), session.readyAt()), EndedBy.DOOR));
+        }
+        return changed(new Tracking(tracking.recent(), session, belowSince, null, tracking.rearmable(),
+            tracking.doorAt()), before, session);
+    }
+
+    //the door heard in the session and silent since for door-silent, and no new maximum in that time
+    private boolean doorSilent(final Instant doorAt, final SaunaSession session, final Instant at) {
+        return doorAt != null && lasted(laterOf(doorAt, session.peakAt()), at, properties.doorSilent());
     }
 
     //the readings window starts again at an end: a rise is measured only from what came after it
     private static Step ended(final SaunaSession session) {
         final SaunaSession rearmable = session.endedBy() == EndedBy.COOLED ? null : session;
-        return new Step(new Tracking(List.of(), null, null, null, rearmable), session);
+        return new Step(new Tracking(List.of(), null, null, null, rearmable, null), session);
     }
 
     private static Instant laterOf(final Instant one, final Instant other) {

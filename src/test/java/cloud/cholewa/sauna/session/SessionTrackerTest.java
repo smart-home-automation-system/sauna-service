@@ -9,6 +9,9 @@ import cloud.cholewa.home.model.HouseholdNotification;
 import cloud.cholewa.home.model.RoomName;
 import cloud.cholewa.sauna.MovableClock;
 import cloud.cholewa.sauna.config.SessionProperties;
+import cloud.cholewa.sauna.door.DoorReport;
+import cloud.cholewa.sauna.door.DoorReportRepository;
+import cloud.cholewa.sauna.door.DoorState;
 import cloud.cholewa.sauna.error.NoSessionException;
 import cloud.cholewa.sauna.household.HouseholdNotifier;
 import cloud.cholewa.sauna.probe.CabinReading;
@@ -48,13 +51,16 @@ class SessionTrackerTest {
     private static final Instant EVENING = Instant.parse("2026-12-10T17:00:00Z");
     private static final SessionProperties PROPERTIES = new SessionProperties(new BigDecimal("3"), Duration.ofMinutes(10),
         new BigDecimal("65"), new BigDecimal("62"), Duration.ofMinutes(10), Duration.ofMinutes(90),
-        Duration.ofMinutes(20), new BigDecimal("50"));
+        Duration.ofMinutes(20), new BigDecimal("50"), Duration.ofMinutes(45));
 
     @Mock
     private SessionRepository repository;
 
     @Mock
     private HouseholdNotifier notifier;
+
+    @Mock
+    private DoorReportRepository doorRepository;
 
     private final MovableClock clock = new MovableClock(EVENING);
     private final ListAppender<ILoggingEvent> logs = new ListAppender<>();
@@ -63,9 +69,11 @@ class SessionTrackerTest {
 
     @BeforeEach
     void setUp() {
-        sut = new SessionTracker(new SessionRules(PROPERTIES), repository, PROPERTIES, notifier, clock);
+        sut = new SessionTracker(new SessionRules(PROPERTIES), repository, doorRepository, PROPERTIES, notifier, clock);
         //the broker does not confirm unless a test says so: nothing is marked told
         lenient().when(notifier.tell(any())).thenReturn(Mono.just(false));
+        //the door never reported unless a test says so
+        lenient().when(doorRepository.last()).thenReturn(Mono.empty());
         logs.start();
         ((Logger) LoggerFactory.getLogger(SessionTracker.class)).addAppender(logs);
     }
@@ -308,6 +316,52 @@ class SessionTrackerTest {
         verify(notifier, times(1)).tell(any());
         verify(repository).save(open.readyAt(reading(0, "66.00").at()).withPeak(reading(1, "67.00"))
             .toldOf(Notice.READY));
+    }
+
+    //HAS-605: a report of the door kept for the open session, and the session ended by its silence with the next reading
+    @Test
+    void should_end_the_open_session_by_the_silence_of_the_door() {
+        final SaunaSession open = new SaunaSession(5L, EVENING.minusSeconds(3600), new BigDecimal("2.31"),
+            EVENING.minusSeconds(1800), new BigDecimal("90.00"), EVENING.minusSeconds(1800), null, null);
+        when(repository.open()).thenReturn(Mono.just(open));
+        when(repository.readingsSince(any())).thenReturn(Flux.empty());
+        when(repository.save(any())).thenAnswer(invocation -> Mono.just(invocation.getArgument(0)));
+        sut.observe(reading(0, "89.00")).as(StepVerifier::create).verifyComplete();
+
+        sut.heard(EVENING.plusSeconds(90)).as(StepVerifier::create).verifyComplete();
+        sut.observe(reading(46, "85.00")).as(StepVerifier::create).verifyComplete();
+        assertThat(sut.open()).isPresent();
+        sut.observe(reading(47, "85.00")).as(StepVerifier::create).verifyComplete();
+
+        assertThat(sut.open()).isEmpty();
+        verify(repository).save(open.endedAt(EVENING.plusSeconds(90), EndedBy.DOOR));
+    }
+
+    //after a restart the last stored report of the door counts for the open session it came in
+    @Test
+    void should_read_back_the_last_report_of_the_door_of_the_open_session() {
+        final SaunaSession open = new SaunaSession(5L, EVENING.minusSeconds(3600), new BigDecimal("2.31"),
+            EVENING.minusSeconds(3000), new BigDecimal("90.00"), EVENING.minusSeconds(3000), null, null);
+        when(repository.open()).thenReturn(Mono.just(open));
+        when(repository.readingsSince(any())).thenReturn(Flux.empty());
+        when(doorRepository.last()).thenReturn(Mono.just(new DoorReport(DoorState.CLOSED, EVENING.minusSeconds(2400))));
+        when(repository.save(any())).thenAnswer(invocation -> Mono.just(invocation.getArgument(0)));
+
+        sut.observe(reading(0, "85.00")).as(StepVerifier::create).verifyComplete();
+        assertThat(sut.open()).isPresent();
+        sut.observe(reading(5, "85.00")).as(StepVerifier::create).verifyComplete();
+
+        assertThat(sut.open()).isEmpty();
+        verify(repository).save(open.endedAt(EVENING.minusSeconds(2400), EndedBy.DOOR));
+    }
+
+    //before the sessions are known a report is left to the read back, which finds it stored
+    @Test
+    void should_leave_a_report_to_the_read_back_while_the_sessions_are_not_known() {
+        sut.heard(EVENING).as(StepVerifier::create).verifyComplete();
+
+        assertThat(sut.isKnown()).isFalse();
+        verify(repository, never()).open();
     }
 
     private void idleDatabase() {

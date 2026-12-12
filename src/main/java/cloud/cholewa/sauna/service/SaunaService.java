@@ -1,6 +1,8 @@
 package cloud.cholewa.sauna.service;
 
 import cloud.cholewa.sauna.api.model.SaunaReply;
+import cloud.cholewa.sauna.door.DoorReport;
+import cloud.cholewa.sauna.door.DoorSensor;
 import cloud.cholewa.sauna.preheat.AutomationSwitch;
 import cloud.cholewa.sauna.preheat.PlugReading;
 import cloud.cholewa.sauna.preheat.Preheat;
@@ -25,7 +27,8 @@ import java.util.Optional;
 //and since HAS-595 the preheat plug - all from memory, no database read. The cabin is stale after STALE_AFTER without a
 //reading (six polls), and while there is none; the plug is not reachable after PLUG_STALE_AFTER without an answer (four
 //polls). The times are answered to the second, as the history answers its buckets. Since HAS-596 the switch of the
-//automation of the preheat, read and set
+//automation of the preheat, read and set; since HAS-605 the entrance door as it last reported, its last report read
+//back from the database once after a start
 @Service
 @RequiredArgsConstructor
 public class SaunaService {
@@ -38,11 +41,13 @@ public class SaunaService {
     private final PreheatPlug preheatPlug;
     private final PreheatControl preheatControl;
     private final AutomationSwitch automationSwitch;
+    private final DoorSensor doorSensor;
     private final Clock clock;
 
-    //deferred: the reading, the session, the plug and "now" are those of the request
+    //deferred: the reading, the session, the plug, the door and "now" are those of the request
     public Mono<SaunaReply> state() {
-        return Mono.fromSupplier(this::now);
+        return doorSensor.readBack()
+            .then(Mono.fromSupplier(this::now));
     }
 
     //the switch of the automation of the preheat set (HAS-596): 400 INVALID_AUTOMATION without the value; answers it as
@@ -59,19 +64,25 @@ public class SaunaService {
     private SaunaReply now() {
         final SaunaReply.Session session = sessionTracker.open().map(this::session).orElse(null);
         final SaunaReply.Preheat preheat = preheat();
+        final SaunaReply.Door door = doorSensor.last().map(this::door).orElse(null);
         return cabinProbe.last()
-            .map(reading -> reply(reading, session, preheat))
-            .orElseGet(() -> new SaunaReply(null, null, true, session, preheat));
+            .map(reading -> reply(reading, session, preheat, door))
+            .orElseGet(() -> new SaunaReply(null, null, true, session, preheat, door));
     }
 
     private SaunaReply reply(final CabinReading reading, final SaunaReply.Session session,
-                             final SaunaReply.Preheat preheat) {
+                             final SaunaReply.Preheat preheat, final SaunaReply.Door door) {
         return new SaunaReply(
             reading.celsius(),
             local(reading.at()),
             !clock.instant().isBefore(reading.at().plus(STALE_AFTER)),
             session,
-            preheat);
+            preheat,
+            door);
+    }
+
+    private SaunaReply.Door door(final DoorReport report) {
+        return new SaunaReply.Door(report.state().getValue(), local(report.at()));
     }
 
     private SaunaReply.Session session(final SaunaSession open) {

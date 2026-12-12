@@ -13,11 +13,21 @@ import java.time.LocalDateTime;
  * {@code stale} - no reading for 3 min (six polls) or none at all: the temperature is not the cabin of now.<br>
  * {@code session} - the open session (HAS-593); left out while the sauna is idle, and before the service read its
  * sessions back after a start.<br>
- * {@code preheat} - the preheat plug of the vestibule (HAS-595) and its automation (HAS-596); always there.
+ * {@code preheat} - the preheat plug of the vestibule (HAS-595) and its automation (HAS-596); always there.<br>
+ * {@code door} - the entrance door of the sauna building as its sensor last reported it (HAS-605); left out until the
+ * first report - never a default.
  */
 @JsonInclude(JsonInclude.Include.NON_NULL)
 public record SaunaReply(BigDecimal temperature, LocalDateTime measuredAt, boolean stale, Session session,
-                         Preheat preheat) {
+                         Preheat preheat, Door door) {
+
+    /**
+     * {@code state} - {@code open} or {@code closed}, as the sensor reported it last.<br>
+     * {@code changedAt} - when that report arrived, wall-clock time of the house, to the second. The sensor reports only
+     * on a move: an old time is a door not moved since, never a sensor known to be silent.
+     */
+    public record Door(String state, LocalDateTime changedAt) {
+    }
 
     /**
      * {@code reachable} - the plug answered its last read, within the last 2 min; false before the first read too.<br>
