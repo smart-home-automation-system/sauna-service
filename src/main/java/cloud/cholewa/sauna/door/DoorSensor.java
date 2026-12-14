@@ -1,5 +1,6 @@
 package cloud.cholewa.sauna.door;
 
+import cloud.cholewa.sauna.lights.SaunaLights;
 import cloud.cholewa.sauna.session.SessionTracker;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -21,6 +22,8 @@ import java.util.concurrent.atomic.AtomicReference;
  * <p>
  * No silence is alerted: the sensor speaks only on a move. The last report is read back from the database once after a
  * start of the pod, with the first read of the state - a read that failed is tried again with the next one.
+ * <p>
+ * An opening lights the door (HAS-606): {@link SaunaLights#doorOpened()} completes at once and lights it on its own.
  */
 @Slf4j
 @Service
@@ -33,6 +36,7 @@ public class DoorSensor {
 
     private final DoorReportRepository repository;
     private final SessionTracker sessionTracker;
+    private final SaunaLights lights;
     private final Clock clock;
 
     //null until the door reported or its last report was read back
@@ -44,7 +48,8 @@ public class DoorSensor {
         return Mono.fromSupplier(() -> new DoorReport(state, clock.instant()))
             .flatMap(this::store)
             .doOnNext(this::keep)
-            .flatMap(this::heard);
+            .flatMap(this::heard)
+            .then(Mono.defer(() -> lit(state)));
     }
 
     //the last report as this pod knows it; empty before the first report and before the read back
@@ -79,6 +84,12 @@ public class DoorSensor {
     private Mono<Void> heard(final DoorReport report) {
         log.info("The entrance door of the sauna reported {}", report.state().getValue());
         return sessionTracker.heard(report.at());
+    }
+
+    private Mono<Void> lit(final DoorState state) {
+        return Mono.just(state)
+            .filter(DoorState.OPEN::equals)
+            .flatMap(open -> lights.doorOpened());
     }
 
     //the later report kept - a read back must not replace a report that arrived meanwhile

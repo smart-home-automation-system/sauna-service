@@ -1,0 +1,297 @@
+package cloud.cholewa.sauna.lights;
+
+import cloud.cholewa.sauna.config.LightsProperties;
+import cloud.cholewa.sauna.lights.LightCommand.Reason;
+import cloud.cholewa.sauna.lights.LightMemory.Sent;
+import cloud.cholewa.sauna.probe.CabinReading;
+import cloud.cholewa.sauna.session.SaunaSession;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+
+import java.math.BigDecimal;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.tuple;
+
+//HAS-606: the look agreed with the owner on 2026-12-14 - white below 40 C, the 21 hues of the "aurora" every 2.5 C from
+//blue to red at 90 C, kept on while a session lasts, off at its end, a light switched off by hand left off until the door
+class LightRulesTest {
+
+    private static final long CABIN = 127;
+    private static final long VESTIBULE = 128;
+    private static final Instant START = Instant.parse("2026-12-14T17:00:00Z");
+    private static final SaunaSession SESSION = new SaunaSession(1L, START, new BigDecimal("4.0"), null,
+        new BigDecimal("4.0"), START, null, null);
+
+    //the values of application.yaml
+    private final LightRules rules = new LightRules(new LightsProperties(CABIN, VESTIBULE, 1, 100, new BigDecimal("40"),
+        new BigDecimal("90"), new BigDecimal("2.5"), Duration.ofMinutes(20), true));
+
+    @ParameterizedTest
+    @CsvSource({"2.19, -1", "39.99, -1", "40.00, 0", "42.49, 0", "42.50, 1", "64.99, 9", "65.00, 10", "77.50, 15",
+        "89.99, 19", "90.00, 20", "118.94, 20"})
+    void should_read_the_band_of_the_cabin(final String celsius, final int band) {
+        assertThat(rules.bandOf(new BigDecimal(celsius))).isEqualTo(band);
+    }
+
+    //the table agreed with the owner: blue at 40 C, green at ready (65 C), yellow at 77.5 C, red from 90 C
+    @Test
+    void should_colour_the_vestibule_with_the_21_hues_of_the_aurora() {
+        final List<String> hues = new ArrayList<>();
+        for (int band = 0; band <= rules.last(); band++) {
+            hues.add(rules.colorOf(VESTIBULE, band).rgbText());
+        }
+
+        assertThat(hues).containsExactly("0/0/255", "0/51/255", "0/102/255", "0/153/255", "0/204/255", "0/255/255",
+            "0/255/204", "0/255/153", "0/255/102", "0/255/51", "0/255/0", "51/255/0", "102/255/0", "153/255/0",
+            "204/255/0", "255/255/0", "255/204/0", "255/153/0", "255/102/0", "255/51/0", "255/0/0");
+        assertThat(rules.colorOf(VESTIBULE, 10)).isEqualTo(new LightColor(List.of(0, 255, 0), 0, 100));
+    }
+
+    @Test
+    void should_dim_a_hue_in_the_cabin_only() {
+        assertThat(rules.colorOf(CABIN, 10)).isEqualTo(new LightColor(List.of(0, 255, 0), 0, 1));
+    }
+
+    //the white of the cloud scenes, the white channel 0 - both strips are plain RGB
+    @Test
+    void should_light_white_at_full_below_the_hues() {
+        assertThat(rules.colorOf(CABIN, LightRules.WHITE)).isEqualTo(new LightColor(List.of(245, 255, 254), 0, 100));
+        assertThat(rules.colorOf(VESTIBULE, LightRules.WHITE))
+            .isEqualTo(new LightColor(List.of(255, 255, 255), 0, 100));
+    }
+
+    @Test
+    void should_settle_a_new_band_on_the_second_reading_in_a_row() {
+        LightMemory memory = rules.read(LightMemory.initial(), reading("64.0", 0));
+        assertThat(memory.band()).isEqualTo(9);
+
+        memory = rules.read(memory, reading("65.5", 30));
+        assertThat(memory.band()).isEqualTo(9);
+        assertThat(memory.candidate()).isEqualTo(10);
+
+        memory = rules.read(memory, reading("65.8", 60));
+        assertThat(memory.band()).isEqualTo(10);
+        assertThat(memory.candidate()).isNull();
+    }
+
+    //the door of 7.12 dipped the cabin for one reading - no flip
+    @Test
+    void should_keep_the_band_through_a_dip_of_one_reading() {
+        LightMemory memory = rules.read(LightMemory.initial(), reading("70.0", 0));
+        memory = rules.read(memory, reading("61.0", 30));
+        memory = rules.read(memory, reading("70.2", 60));
+
+        assertThat(memory.band()).isEqualTo(12);
+        assertThat(memory.candidate()).isNull();
+    }
+
+    //the probe silent: the pass sees the same last reading, it is counted once
+    @Test
+    void should_count_one_reading_once() {
+        final CabinReading reading = reading("65.5", 30);
+        LightMemory memory = rules.read(LightMemory.initial(), reading("64.0", 0));
+        memory = rules.read(memory, reading);
+        memory = rules.read(memory, reading);
+
+        assertThat(memory.band()).isEqualTo(9);
+    }
+
+    @Test
+    void should_wait_while_the_sessions_are_not_known() {
+        final LightMemory memory = known(10);
+
+        final LightDecision decision = rules.pass(memory, new LightSituation(false, null, Map.of(), START));
+
+        assertThat(decision.commands()).isEmpty();
+        assertThat(decision.next()).isEqualTo(memory);
+    }
+
+    @Test
+    void should_do_nothing_while_idle() {
+        assertThat(rules.pass(known(10), idle(START)).commands()).isEmpty();
+    }
+
+    @Test
+    void should_light_both_lights_at_the_start_of_a_session() {
+        final LightDecision decision = rules.pass(known(LightRules.WHITE), open(START));
+
+        assertThat(decision.commands()).containsExactly(
+            new LightCommand(CABIN, rules.colorOf(CABIN, LightRules.WHITE), LightRules.WHITE, Reason.SESSION),
+            new LightCommand(VESTIBULE, rules.colorOf(VESTIBULE, LightRules.WHITE), LightRules.WHITE, Reason.SESSION));
+        assertThat(decision.next().episode()).isEqualTo(START);
+    }
+
+    @Test
+    void should_wait_for_the_first_reading_of_a_session() {
+        assertThat(rules.pass(LightMemory.initial(), open(START)).commands()).isEmpty();
+    }
+
+    @Test
+    void should_send_nothing_again_while_the_band_holds() {
+        final LightMemory memory = sent(known(10), 10, START);
+
+        assertThat(rules.pass(memory, open(START.plus(Duration.ofMinutes(19)))).commands()).isEmpty();
+    }
+
+    @Test
+    void should_send_the_colour_again_before_the_auto_off_runs_out() {
+        final LightMemory memory = sent(known(10), 10, START);
+
+        assertThat(rules.pass(memory, open(START.plus(Duration.ofMinutes(20)))).commands())
+            .extracting(LightCommand::reason)
+            .containsExactly(Reason.RESEND, Reason.RESEND);
+    }
+
+    @Test
+    void should_follow_a_new_band() {
+        final LightMemory memory = sent(known(11), 10, START);
+
+        assertThat(rules.pass(memory, open(START.plusSeconds(60))).commands())
+            .containsExactly(
+                new LightCommand(CABIN, rules.colorOf(CABIN, 11), 11, Reason.BAND),
+                new LightCommand(VESTIBULE, rules.colorOf(VESTIBULE, 11), 11, Reason.BAND));
+    }
+
+    //a person switched the cabin off: never a session's end, the vestibule goes on
+    @Test
+    void should_leave_a_light_switched_off_by_somebody_off() {
+        final LightMemory memory = sent(known(11), 10, START);
+        final Instant now = START.plusSeconds(120);
+
+        final LightDecision decision = rules.pass(memory, open(now, Map.of(
+            CABIN, new LightReading(false, "dashboard", START.plusSeconds(60)),
+            VESTIBULE, new LightReading(true, "sauna", START))));
+
+        assertThat(decision.commands()).extracting(LightCommand::light).containsExactly(VESTIBULE);
+        assertThat(decision.next().held()).containsExactly(CABIN);
+        assertThat(rules.pass(decision.next(), open(now.plus(Duration.ofMinutes(30)))).commands())
+            .extracting(LightCommand::light)
+            .containsExactly(VESTIBULE);
+    }
+
+    //switched on again by somebody: followed again - the next band reaches it, the auto_off does not end it
+    @Test
+    void should_follow_a_held_light_switched_on_again() {
+        final LightMemory memory = sent(known(11), 10, START).holding(CABIN);
+        final Instant now = START.plusSeconds(120);
+
+        final LightDecision decision = rules.pass(memory, open(now, Map.of(
+            CABIN, new LightReading(true, "dashboard", START.plusSeconds(90)),
+            VESTIBULE, new LightReading(true, "sauna", START))));
+
+        assertThat(decision.next().held()).isEmpty();
+        assertThat(decision.commands())
+            .extracting(LightCommand::light, LightCommand::band, LightCommand::reason)
+            .containsExactly(tuple(CABIN, 11, Reason.BAND), tuple(VESTIBULE, 11, Reason.BAND));
+    }
+
+    //its own off of the last end, before the colour of this episode, holds nothing
+    @Test
+    void should_not_hold_a_light_off_before_its_last_colour() {
+        final LightMemory memory = sent(known(10), 10, START);
+
+        final LightDecision decision = rules.pass(memory, open(START.plusSeconds(60), Map.of(
+            CABIN, new LightReading(false, "dashboard", START.minusSeconds(600)))));
+
+        assertThat(decision.next().held()).isEmpty();
+    }
+
+    @Test
+    void should_switch_both_off_at_the_end_of_the_session() {
+        final LightMemory memory = sent(known(10), 10, START).holding(CABIN);
+
+        final LightDecision decision = rules.pass(memory, idle(START.plusSeconds(60)));
+
+        assertThat(decision.commands()).containsExactly(LightCommand.off(CABIN), LightCommand.off(VESTIBULE));
+        assertThat(decision.next().episode()).isNull();
+        assertThat(decision.next().held()).isEmpty();
+        assertThat(rules.pass(decision.next(), idle(START.plusSeconds(90))).commands()).isEmpty();
+    }
+
+    //a new session after an end starts with nothing sent and nothing held
+    @Test
+    void should_light_a_new_session_anew() {
+        final LightMemory memory = sent(known(10), 10, START).holding(CABIN);
+        final Instant later = START.plus(Duration.ofHours(3));
+        final SaunaSession next = new SaunaSession(2L, later, new BigDecimal("50.0"), null, new BigDecimal("50.0"),
+            later, null, null);
+
+        final LightDecision decision = rules.pass(memory, new LightSituation(true, next, Map.of(), later));
+
+        assertThat(decision.commands()).extracting(LightCommand::reason).containsExactly(Reason.SESSION, Reason.SESSION);
+        assertThat(decision.next().held()).isEmpty();
+    }
+
+    @Test
+    void should_light_the_lights_not_on_when_the_door_opens() {
+        final LightDecision decision = rules.door(known(LightRules.WHITE), new LightSituation(true, null, Map.of(
+            CABIN, new LightReading(false, "dashboard", START), VESTIBULE, new LightReading(true, "sauna", START)),
+            START));
+
+        assertThat(decision.commands()).containsExactly(
+            new LightCommand(CABIN, rules.colorOf(CABIN, LightRules.WHITE), LightRules.WHITE, Reason.DOOR));
+    }
+
+    //a light that could not be read is lit too: an on of a light already on is harmless
+    @Test
+    void should_light_a_light_not_known_when_the_door_opens() {
+        assertThat(rules.door(known(12), idle(START)).commands())
+            .containsExactly(
+                new LightCommand(CABIN, rules.colorOf(CABIN, 12), 12, Reason.DOOR),
+                new LightCommand(VESTIBULE, rules.colorOf(VESTIBULE, 12), 12, Reason.DOOR));
+    }
+
+    @Test
+    void should_light_white_for_the_door_before_the_first_reading() {
+        assertThat(rules.door(LightMemory.initial(), idle(START)).commands())
+            .extracting(LightCommand::band)
+            .containsExactly(LightRules.WHITE, LightRules.WHITE);
+    }
+
+    @Test
+    void should_release_a_light_held_off_when_the_door_opens() {
+        final LightMemory memory = sent(known(10), 10, START).holding(CABIN);
+
+        final LightDecision decision = rules.door(memory, open(START.plusSeconds(600), Map.of(
+            CABIN, new LightReading(false, "dashboard", START.plusSeconds(60)),
+            VESTIBULE, new LightReading(true, "sauna", START))));
+
+        assertThat(decision.commands()).extracting(LightCommand::light).containsExactly(CABIN);
+        assertThat(decision.next().held()).isEmpty();
+    }
+
+    private LightMemory known(final int band) {
+        return new LightMemory(band, null, START, null, Map.of(), Set.of());
+    }
+
+    //both lights took the colour of the band at that time, in the session of START
+    private static LightMemory sent(final LightMemory memory, final int band, final Instant at) {
+        return memory.following(START)
+            .sentTo(CABIN, new Sent(at, band))
+            .sentTo(VESTIBULE, new Sent(at, band));
+    }
+
+    private static LightSituation open(final Instant at) {
+        return open(at, Map.of());
+    }
+
+    private static LightSituation open(final Instant at, final Map<Long, LightReading> lights) {
+        return new LightSituation(true, SESSION, lights, at);
+    }
+
+    private static LightSituation idle(final Instant at) {
+        return new LightSituation(true, null, Map.of(), at);
+    }
+
+    private static CabinReading reading(final String celsius, final int secondsAfterStart) {
+        return new CabinReading(new BigDecimal(celsius), START.plusSeconds(secondsAfterStart));
+    }
+}

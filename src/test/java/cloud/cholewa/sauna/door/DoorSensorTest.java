@@ -1,6 +1,7 @@
 package cloud.cholewa.sauna.door;
 
 import cloud.cholewa.sauna.MovableClock;
+import cloud.cholewa.sauna.lights.SaunaLights;
 import cloud.cholewa.sauna.session.SessionTracker;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -14,6 +15,7 @@ import java.time.Instant;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -29,11 +31,13 @@ class DoorSensorTest {
     private DoorReportRepository repository;
     @Mock
     private SessionTracker sessionTracker;
+    @Mock
+    private SaunaLights lights;
 
     private final MovableClock clock = new MovableClock(EVENING);
 
     private DoorSensor sut() {
-        return new DoorSensor(repository, sessionTracker, clock);
+        return new DoorSensor(repository, sessionTracker, lights, clock);
     }
 
     @Test
@@ -41,12 +45,14 @@ class DoorSensorTest {
         final DoorReport report = new DoorReport(DoorState.OPEN, EVENING);
         when(repository.save(report)).thenReturn(Mono.empty());
         when(sessionTracker.heard(EVENING)).thenReturn(Mono.empty());
+        when(lights.doorOpened()).thenReturn(Mono.empty());
         final DoorSensor sut = sut();
 
         sut.report(DoorState.OPEN).as(StepVerifier::create).verifyComplete();
 
         assertThat(sut.last()).contains(report);
         verify(sessionTracker).heard(EVENING);
+        verify(lights).doorOpened();
     }
 
     //the report is the fact: a lost row only forgets it at a restart
@@ -60,6 +66,7 @@ class DoorSensorTest {
 
         assertThat(sut.last()).contains(new DoorReport(DoorState.CLOSED, EVENING));
         verify(sessionTracker).heard(EVENING);
+        verify(lights, never()).doorOpened();
     }
 
     @Test
@@ -105,6 +112,7 @@ class DoorSensorTest {
         when(repository.save(any())).thenReturn(Mono.empty());
         when(sessionTracker.heard(EVENING)).thenReturn(Mono.empty());
         when(repository.last()).thenReturn(Mono.just(new DoorReport(DoorState.CLOSED, EVENING.minus(Duration.ofHours(2)))));
+        when(lights.doorOpened()).thenReturn(Mono.empty());
         final DoorSensor sut = sut();
 
         sut.report(DoorState.OPEN).as(StepVerifier::create).verifyComplete();

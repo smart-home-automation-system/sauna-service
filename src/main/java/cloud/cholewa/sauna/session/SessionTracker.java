@@ -115,6 +115,12 @@ public class SessionTracker {
         return tracking.get() != null;
     }
 
+    //whether the sessions are known and the open one, from one read of the state (the lights, HAS-606)
+    public KnownSessions sessions() {
+        final Tracking known = tracking.get();
+        return new KnownSessions(known != null, known != null ? known.open() : null);
+    }
+
     //deferred by the lane: what is due is read from what the reading left
     private Mono<Void> tellDue(final CabinReading reading) {
         return lane.run(() -> tellAll(reading))
