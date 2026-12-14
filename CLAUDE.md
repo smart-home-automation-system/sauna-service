@@ -6,7 +6,7 @@ sessions, tell the household about them (`sauna started` / `sauna ready` / `saun
 the preheat plug of the vestibule and colour the lights of the sauna. Scaffolded in HAS-591 from `water-service` (the
 `new-service` skill), in the shape of `boiler-service` for the broker and the database; the probe is HAS-592, the
 sessions HAS-593, the messages HAS-594, the preheat HAS-595 / HAS-596, the route of the gateway HAS-597, the dashboard
-HAS-599; the sauna leaves `heating-service` with HAS-601; the forecast of "ready at" HAS-602.
+HAS-599; the sauna leaves `heating-service` with HAS-601; the forecast of "ready at" HAS-602; the lights HAS-606.
 
 Part of the smart-home-automation-system organization — org-wide conventions, the
 repository map and working rules come from the workspace-level context
@@ -23,7 +23,9 @@ review - the owner had Claude scaffold the service (HAS-591) and reviews it in I
   session by hand, since HAS-595 the preheat by hand too); the preheat plug over HTTP on the LAN (since HAS-595;
   `ShellyRpcClient`, `Switch.GetStatus` every 30 s, `Switch.Set` on a command); `energy-service` for its load shedding
   (since HAS-596, `GET /home/energy/status`, `shedding.active` only, read only when the automation is about to switch
-  on). To come: `light-service` for the lights (HAS-606).
+  on); `light-service` >= 0.16.0 for the two lights of the sauna (since HAS-606: `GET /home/light/{id}` while a session
+  is open and at an opening of the door, `POST /home/light/{id}/color` and `POST /home/light/{id}?turn=off`, always
+  `source=sauna`).
 - Publishes to: the headers exchange `notification` on `/notification` (`NotificationPublisher` of `cholewa-commons`) -
   the silence of the probe and, since HAS-595, the guard of the preheat plug (technical channel) and, since HAS-594,
   the household events of the sessions. Consumes
@@ -197,7 +199,7 @@ review - the owner had Claude scaffold the service (HAS-591) and reviews it in I
   that a relit fire reopened); a silence that ran out while the pod was down is left to the cooling. Replayed on 7.12
   with the door log of the Shelly cloud
   (`src/test/resources/sessions/door-2026-12-07.csv`): the last report 21:18:08, ended at 22:03 instead of 23:07. **No
-  silence alert**: the sensor speaks only on a move. Its two cloud scenes (LIGHT ON, LIGHT COOLING) stay until HAS-606.
+  silence alert**: the sensor speaks only on a move. Its two cloud scenes (LIGHT ON, LIGHT COOLING) were replaced by the lights of HAS-606.
 - **The forecast of the readiness (HAS-602)**: `ReadyForecast` (pure) reads `Tracking.recent` - the readings of the
   window of the start rule, so `start-within` must cover its 5 min - and carries the rise from the last reading at or
   before 5 min ago to the last one on to `ready-above`; only for a heating session, the cabin at 20 C or more
@@ -208,6 +210,31 @@ review - the owner had Claude scaffold the service (HAS-591) and reviews it in I
   `src/test/resources/sessions/cabin-2026-12-10-to-12-13.csv`, the rows of `cabin_temperature` of 10.12, 11.12 and
   13.12 read once through DataGrip) and pins the table of the README: never more than 5 min off in the last 10 min
   before ready (worst 3.9). A later session in a hard frost is added to that fixture and the table.
+- **The lights of the sauna (HAS-606)**: the look agreed with the owner on 2026-12-14 - `LightRules` (pure) and
+  `SaunaLights` (a pass every 30 s, bounded at 29 s, and the door, one at a time through a `SerialLane` of its own);
+  the sessions are read once a pass (`SessionTracker.sessions()`) - `isKnown()` and `open()` read apart could
+  straddle a failed write and switch the lights off mid-session.
+  The band of the cabin from the last reading of the probe, counted once per reading: white below `white-below` (40 C),
+  then a hue every `step` (2.5 C) evenly from blue (hue 240) to red (0) at `red-from` (90 C) - 21 hues, pinned by
+  `LightRulesTest` against the table of the README; a band settles on the second reading in a row in it. White is the
+  colour of the cloud scenes (the cabin 245/255/254, the vestibule 255/255/255) at 100; a hue the cabin at
+  `cabin-brightness` (1) and the vestibule at `vestibule-brightness` (100); **the white channel is always 0** (both
+  strips are plain RGB, owner 2026-12-14). While a session is open both lights are read every pass and lit at its start,
+  at every new band, and every `resend-every` (20 min, 5-25 min - below the auto_off of 1800 s of both controllers,
+  which stays the safety); a colour counts as sent only once light-service took it, so a refused one goes again with
+  the next pass. **A light read off with a change after its last colour by a source other than `sauna`** - a person,
+  or the auto_off after light-service was away 10 min - is held off until the next opening of the door, or until it is
+  read on again (somebody switched it on - then it is followed again); it never ends the session (owner, 2026-12-14 -
+  the end rule (b) of HAS-593, `ended_by` `lights`, is not built; the value stays in `EndedBy`).
+  The end of a session (whatever ended it) sends one off to both, never repeated. **The door**: an open
+  report of `DoorSensor` calls `SaunaLights.doorOpened()`, which completes at once and runs on its own (the call of the
+  sensor never waits for light-service): the held lights released, every light not known on lit in the colour of the
+  band (white before the first reading), session or not - outside a session nothing is re-sent and the auto_off ends
+  it. All in memory: a restart lights an open session again and forgets a held light. `sauna.lights.automatic`
+  (variable `sauna-lights-automatic`, false without it; **true in the manifest from the first rollout**, owner
+  2026-12-14) false logs every decision and sends nothing. `LightsReplayTest` replays the evening of 7.12 through the
+  sessions and the lights. **The Shelly cloud scenes that did this before** (six colour scenes, LIGHT ON, LIGHT COOLING;
+  `deployment-tools/scripts/shelly/devices.md`) are switched off, not removed - never two writers of 127 / 128.
 - A migration is rehearsed against a throwaway PostgreSQL in Docker that speaks SSL, never by a local run against
   production - done for V1 (HAS-591) and V2 (HAS-592: the 0.1.0 image applied V1, the new build V2 as a non-owner after
   the grant, over TLS; a second start migrated nothing) and V4 (HAS-594: the 0.3.0 image applied V1-V3, an open row

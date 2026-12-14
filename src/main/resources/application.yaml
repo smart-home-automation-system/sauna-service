@@ -102,6 +102,23 @@ sauna:
     # logs, and sends nothing - false until the camera is off the plug (the off at the end would cut it); the manifest
     # sets it
     automatic: ${sauna-preheat-automatic:false}
+  # the two lights of the sauna following the cabin (HAS-606, the look agreed with the owner on 2026-12-14), through
+  # light-service under the source sauna. A bare number of a duration is minutes
+  lights:
+    # SAUNA MAIN and SAUNA COOLING in the registry - RGBW2 in the mode color, plain RGB strips
+    cabin: 127
+    vestibule: 128
+    # a hue: the cabin a glow to find the way, the vestibule full - its dark mahogany swallows the light
+    cabin-brightness: 1
+    vestibule-brightness: 100
+    # white at 100 below this (C) - lighting the fire and cleaning; from it a hue every step (C), blue to red at red-from
+    white-below: 40
+    red-from: 90
+    step: 2.5
+    # while a session lasts each light is sent again this often - before the auto_off of 30 min of the controllers
+    resend-every: 20m
+    # while false the lights decide and log, and send nothing; the manifest sets it
+    automatic: ${sauna-lights-automatic:false}
 
 internal:
   service:
@@ -110,6 +127,8 @@ internal:
     # the load shedding of energy-service (GET /home/energy/status): the preheat is never switched on by itself during it
     # (HAS-596)
     energy: http://energy-service:6200
+    # the two lights of the sauna, read and commanded under the source sauna (HAS-606)
+    light: http://light-service:6200
 
 server:
   port: 6200
@@ -182,6 +201,7 @@ internal:
   service:
     database: http://localhost:6005
     energy: http://localhost:6014
+    light: http://localhost:6012
 
 server:
   port: 6019
@@ -230,6 +250,7 @@ internal:
   service:
     database: http://localhost:1
     energy: http://localhost:1
+    light: http://localhost:1
 
 logbook:
   format:
