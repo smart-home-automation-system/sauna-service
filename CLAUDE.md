@@ -18,7 +18,8 @@ review - the owner had Claude scaffold the service (HAS-591) and reviews it in I
 
 - Is called by: through `api-gateway-service` (`/home/sauna/**`, from HAS-597) - the dashboard; since HAS-605 the
   entrance door sensor of the sauna building (`GET /home/sauna/events/gen1`, its action URLs).
-- Calls: the probe of the cabin over HTTP on the LAN (since HAS-592; `ShellyGen1Client`, `GET /status` every 30 s);
+- Calls: the probe of the cabin over HTTP on the LAN (since HAS-592; `ShellyGen1Client`, `GET /status` every 5 s since
+  0.9.1 - every 30 s before);
   `database-service` for the household profiles (since HAS-593, `GET /home/household/profiles` - the member who ends a
   session by hand, since HAS-595 the preheat by hand too); the preheat plug over HTTP on the LAN (since HAS-595;
   `ShellyRpcClient`, `Switch.GetStatus` every 30 s, `Switch.Set` on a command); `energy-service` for its load shedding
@@ -75,9 +76,13 @@ review - the owner had Claude scaffold the service (HAS-591) and reviews it in I
   opened by the first publish.
 - **Surefire activates the `test` profile for every class** (`spring.profiles.active` in the pom); the `includes`
   match only `**/*Test.java` and `**/*IT.java` - a class named `...Tests` silently stops running.
-- **The cabin probe (HAS-592)**: `CabinProbe` polls every 30 s, one read a pass, bounded at 29 s (25 s before HAS-594)
-  (`ScheduledPass`); sensor 0 of `ext_temperature`, refused outside -55..125 C (a loose DS18B20). The last reading
-  lives in memory - `GET /home/sauna` answers from it, `stale` after 3 min, `temperature` left out before the
+- **The cabin probe (HAS-592)**: `CabinProbe` polls every 5 s since 0.9.1 (30 s before), one read a pass, bounded at
+  29 s (25 s before HAS-594; above the delay on purpose - a fixed delay never overlaps, and a pass that stores, follows
+  the sessions and tells a silence needs it) (`ScheduledPass`). Every reading goes to the lights at once
+  (`SaunaLights.observe`, which never waits for light-service); the history and the sessions get one every 30 s
+  (`CabinProbe.HANDED_EVERY` - the first reading at least 30 s after the last one handed), as their rules and the
+  replays were built on a reading every 30 s. Sensor 0 of `ext_temperature`, refused outside -55..125 C (a loose
+  DS18B20). The last reading lives in memory - `GET /home/sauna` answers from it, `stale` after 3 min, `temperature` left out before the
   first read. A failed read keeps the last reading.
 - **The history**: `cabin_temperature` (V2) gets a row on a change of 0.2 C or more, or every 10 min, and after a
   failed store the next reading whatever it is (`CabinTemperatureRecorder` - bounded at 5 s, never fails the pass).
@@ -210,23 +215,31 @@ review - the owner had Claude scaffold the service (HAS-591) and reviews it in I
   `src/test/resources/sessions/cabin-2026-12-10-to-12-13.csv`, the rows of `cabin_temperature` of 10.12, 11.12 and
   13.12 read once through DataGrip) and pins the table of the README: never more than 5 min off in the last 10 min
   before ready (worst 3.9). A later session in a hard frost is added to that fixture and the table.
-- **The lights of the sauna (HAS-606)**: the look agreed with the owner on 2026-12-14 - `LightRules` (pure) and
-  `SaunaLights` (a pass every 30 s, bounded at 29 s, and the door, one at a time through a `SerialLane` of its own);
+- **The lights of the sauna (HAS-606)**: the look agreed with the owner on 2026-12-14 and reworked the same evening
+  after the first real session (0.9.1: two readings in a row every 30 s left whole bands out and lagged a minute behind a
+  cabin heating by 4 C a minute) - `LightRules` (pure) and `SaunaLights` (a pass for every reading of the probe, run
+  on its own - while one waits for the lane a newer reading rides with it - a pass every 30 s whatever the probe says,
+  bounded at 29 s, and the door, one at a time through a `SerialLane` of its own); while a session is open the lights
+  are read from light-service only when a command is due or 30 s after the last read (`SaunaLights.READ_EVERY`);
   the sessions are read once a pass (`SessionTracker.sessions()`) - `isKnown()` and `open()` read apart could
   straddle a failed write and switch the lights off mid-session.
-  The band of the cabin from the last reading of the probe, counted once per reading: white below `white-below` (40 C),
-  then a hue every `step` (2.5 C) evenly from blue (hue 240) to red (0) at `red-from` (90 C) - 21 hues, pinned by
-  `LightRulesTest` against the table of the README; a band settles on the second reading in a row in it. White is the
-  colour of the cloud scenes (the cabin 245/255/254, the vestibule 255/255/255) at 100; a hue the cabin at
+  The band of the cabin from every reading of the probe, counted once and at once: white below `white-below` (40 C),
+  then a hue every `step` (1 C) evenly from blue (hue 240) to red (0) at `red-from` (80 C - red is the plain sign of a
+  hot sauna, owner 2026-12-14) - 41 hues, pinned by `LightRulesTest` against the table of the README; a new band is
+  taken once a reading is `hysteresis` (0.5 C) past an edge of the band shown (white has no lower edge, red no upper
+  one). White is 255/255/255 in both at 100 (owner, 2026-12-14); a hue the cabin at
   `cabin-brightness` (1) and the vestibule at `vestibule-brightness` (100); **the white channel is always 0** (both
-  strips are plain RGB, owner 2026-12-14). While a session is open both lights are read every pass and lit at its start,
+  strips are plain RGB, owner 2026-12-14). While a session is open both lights are lit at its start,
   at every new band, and every `resend-every` (20 min, 5-25 min - below the auto_off of 1800 s of both controllers,
   which stays the safety); a colour counts as sent only once light-service took it, so a refused one goes again with
   the next pass. **A light read off with a change after its last colour by a source other than `sauna`** - a person,
   or the auto_off after light-service was away 10 min - is held off until the next opening of the door, or until it is
   read on again (somebody switched it on - then it is followed again); it never ends the session (owner, 2026-12-14 -
   the end rule (b) of HAS-593, `ended_by` `lights`, is not built; the value stays in `EndedBy`).
-  The end of a session (whatever ended it) sends one off to both, never repeated. **The door**: an open
+  The end of a session sends one off to both, never repeated - **but not an end by the door** (owner, 2026-12-14): rule
+  (c) cannot tell an empty sauna from people sitting quietly, so nothing is sent and the auto_off ends the lights; the
+  lights read how it ended from `KnownSessions.ended` (the reopenable session of `Tracking`, set at every end but by
+  cooling and kept until a reading below `rearm-below` - the pass of the lights right after the ending reading sees it). **The door**: an open
   report of `DoorSensor` calls `SaunaLights.doorOpened()`, which completes at once and runs on its own (the call of the
   sensor never waits for light-service): the held lights released, every light not known on lit in the colour of the
   band (white before the first reading), session or not - outside a session nothing is re-sent and the auto_off ends
@@ -234,7 +247,9 @@ review - the owner had Claude scaffold the service (HAS-591) and reviews it in I
   (variable `sauna-lights-automatic`, false without it; **true in the manifest from the first rollout**, owner
   2026-12-14) false logs every decision and sends nothing. `LightsReplayTest` replays the evening of 7.12 through the
   sessions and the lights. **The Shelly cloud scenes that did this before** (six colour scenes, LIGHT ON, LIGHT COOLING;
-  `deployment-tools/scripts/shelly/devices.md`) are switched off, not removed - never two writers of 127 / 128.
+  `deployment-tools/scripts/shelly/devices.md`) are switched off, not removed - never two writers of 127 / 128. Both
+  controllers fade between two colours over 500 ms (`/settings/color/0` `transition`, set by the shelly-manager session
+  on 2026-12-14, 3000 before) - the service sends no transition of its own.
 - A migration is rehearsed against a throwaway PostgreSQL in Docker that speaks SSL, never by a local run against
   production - done for V1 (HAS-591) and V2 (HAS-592: the 0.1.0 image applied V1, the new build V2 as a non-owner after
   the grant, over TLS; a second start migrated nothing) and V4 (HAS-594: the 0.3.0 image applied V1-V3, an open row

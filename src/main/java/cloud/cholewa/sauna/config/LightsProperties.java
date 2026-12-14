@@ -30,6 +30,8 @@ import java.time.temporal.ChronoUnit;
  *                            cleaning; from it the hues
  * @param redFrom             from this (C) the hue is red, the end of the scale
  * @param step                a new hue every this many C from {@code whiteBelow}
+ * @param hysteresis          a new band is taken once a reading is this many C past the edge of the band shown, so a
+ *                            cabin standing at an edge does not flicker between two hues
  * @param resendEvery         while a session lasts the command of each light is sent again this often - shorter than the
  *                            auto_off of 30 min the two controllers keep as the safety
  * @param automatic           whether the commands leave the service; while false it decides and logs, and sends nothing.
@@ -45,6 +47,7 @@ public record LightsProperties(
     @NotNull @DecimalMin("20") @DecimalMax("80") BigDecimal whiteBelow,
     @NotNull @DecimalMin("30") @DecimalMax("125") BigDecimal redFrom,
     @NotNull @DecimalMin("0.5") @DecimalMax("10") BigDecimal step,
+    @NotNull @DecimalMin("0") @DecimalMax("5") BigDecimal hysteresis,
     @NotNull @DurationMin(minutes = 5) @DurationMax(minutes = 25) @DurationUnit(ChronoUnit.MINUTES) Duration resendEvery,
     boolean automatic
 ) {

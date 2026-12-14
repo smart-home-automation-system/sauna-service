@@ -71,7 +71,7 @@ public class ProbeSilenceMonitor {
     }
 
     //a read that failed - the device did not answer, or answered without a reading. The first of a silence at WARN, the
-    //others of it at DEBUG: a pass every 30 s would otherwise fill the log of a night without the probe
+    //others of it at DEBUG: a pass every 5 s would otherwise fill the log of a night without the probe
     public synchronized void failed(final Instant at, final Throwable failure) {
         if (silentSince == null) {
             silentSince = at;

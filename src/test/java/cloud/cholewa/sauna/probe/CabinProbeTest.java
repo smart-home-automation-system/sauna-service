@@ -8,6 +8,7 @@ import cloud.cholewa.commons.notification.NotificationPublisher;
 import cloud.cholewa.sauna.MovableClock;
 import cloud.cholewa.sauna.config.ProbeProperties;
 import cloud.cholewa.sauna.history.CabinTemperatureRecorder;
+import cloud.cholewa.sauna.lights.SaunaLights;
 import cloud.cholewa.sauna.session.SessionTracker;
 import cloud.cholewa.shelly.http.ShellyGen1Client;
 import cloud.cholewa.shelly.http.ShellyTimeouts;
@@ -36,6 +37,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -56,6 +58,8 @@ class CabinProbeTest {
     private SessionTracker sessions;
     @Mock
     private NotificationPublisher notificationPublisher;
+    @Mock
+    private SaunaLights lights;
 
     private final MovableClock clock = new MovableClock(START);
     private final ListAppender<ILoggingEvent> logs = new ListAppender<>();
@@ -70,8 +74,9 @@ class CabinProbeTest {
         final ProbeSilenceMonitor monitor = new ProbeSilenceMonitor(notificationPublisher, clock);
         sut = new CabinProbe(new ShellyGen1Client(WebClient.builder(), TIMEOUTS),
             new ProbeProperties(probe.getHostName() + ":" + probe.getPort()), recorder, sessions, monitor,
-            clock);
+            lights, clock);
         lenient().when(sessions.observe(any())).thenReturn(Mono.empty());
+        lenient().when(lights.observe(any())).thenReturn(Mono.empty());
         logs.start();
         ((Logger) LoggerFactory.getLogger(ProbeSilenceMonitor.class)).addAppender(logs);
     }
@@ -99,7 +104,26 @@ class CabinProbeTest {
         assertThat(sut.last()).contains(expected);
         verify(recorder).store(expected);
         verify(sessions).observe(expected);
+        verify(lights).observe(expected);
         assertThat(probe.takeRequest().getUrl().encodedPath()).isEqualTo("/status");
+    }
+
+    //every reading (5 s) to the lights at once; to the history and the sessions the first one at least 30 s after the last
+    //they got - their rules were built and validated on a reading every 30 s
+    @Test
+    void should_hand_the_history_and_the_sessions_a_reading_every_30_s_and_the_lights_every_one() {
+        when(recorder.store(any())).thenReturn(Mono.empty());
+        for (int pass = 0; pass < 7; pass++) {
+            answers(60.0 + pass);
+            sut.pass().as(StepVerifier::create).verifyComplete();
+            clock.advance(Duration.ofSeconds(5));
+        }
+
+        verify(lights, times(7)).observe(any());
+        verify(recorder).store(new CabinReading(new BigDecimal("60.00"), START));
+        verify(recorder).store(new CabinReading(new BigDecimal("66.00"), START.plusSeconds(30)));
+        verify(sessions, times(2)).observe(any());
+        assertThat(sut.last()).contains(new CabinReading(new BigDecimal("66.00"), START.plusSeconds(30)));
     }
 
     //the DS18B20 came loose: the device answers without a temperature, and the last reading holds
@@ -127,7 +151,7 @@ class CabinProbeTest {
         sut.pass().as(StepVerifier::create).verifyComplete();
 
         assertThat(sut.last()).isEmpty();
-        verifyNoInteractions(recorder, sessions);
+        verifyNoInteractions(recorder, sessions, lights);
         assertThat(warnings()).singleElement().asString().endsWith("a temperature outside the range of a DS18B20");
     }
 

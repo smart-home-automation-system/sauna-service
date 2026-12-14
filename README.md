@@ -34,8 +34,8 @@ the lights of the sauna by the cabin temperature. The sauna left `heating-servic
 
 Today it reads the cabin probe and keeps its history (HAS-592):
 
-- The DS18B20 of the cabin (a Shelly 1 with the temperature add-on, Gen1) is polled every 30 s; a failed read keeps the
-  last reading. A reading is stored when it changed by 0.2 C or more, or every 10 min; rows older than a year are
+- The DS18B20 of the cabin (a Shelly 1 with the temperature add-on, Gen1) is polled every 5 s; a failed read keeps the
+  last reading. The history and the sessions take a reading every 30 s, the lights every one. A reading is stored when it changed by 0.2 C or more, or every 10 min; rows older than a year are
   deleted every night.
 - The probe silent for 10 min is one alert on the technical channel, its return one info.
 
@@ -108,32 +108,33 @@ and says when a heating session will be ready (HAS-602):
 and colours the two lights of the sauna by the cabin (HAS-606, the look agreed with the owner on 2026-12-14):
 
 - Both lights (SAUNA MAIN of the cabin and SAUNA COOLING of the vestibule, RGBW2 controllers with plain RGB strips) are
-  switched through `light-service` under the source `sauna`. Below 40 C they are white at full brightness - the light
-  of lighting the fire and cleaning. From 40 C a hue every 2.5 C, evenly from blue to red at 90 C and above - the
-  "aurora" - ready (65 C) falls on green, yellow at 77.5 C; the cabin glows at 1 %, the vestibule (dark mahogany)
-  shines at 100 %:
+  switched through `light-service` under the source `sauna`. Below 40 C they are white (255/255/255) at full
+  brightness - the light of lighting the fire and cleaning. From 40 C a hue every 1 C, evenly from blue to red at 80 C
+  and above - the "aurora", 41 hues, red the plain sign of a hot sauna (owner, 2026-12-14); ready (65 C) falls on
+  yellow-green. The cabin glows at 1 %, the vestibule (dark mahogany) shines at 100 %. Every fifth hue:
 
   | C | RGB | C | RGB | C | RGB |
   |---|---|---|---|---|---|
-  | 40 | 0/0/255 blue | 57.5 | 0/255/153 | 75 | 204/255/0 |
-  | 42.5 | 0/51/255 | 60 | 0/255/102 | 77.5 | 255/255/0 yellow |
-  | 45 | 0/102/255 | 62.5 | 0/255/51 | 80 | 255/204/0 |
-  | 47.5 | 0/153/255 | 65 | 0/255/0 green (ready) | 82.5 | 255/153/0 |
-  | 50 | 0/204/255 | 67.5 | 51/255/0 | 85 | 255/102/0 orange |
-  | 52.5 | 0/255/255 cyan | 70 | 102/255/0 | 87.5 | 255/51/0 ember |
-  | 55 | 0/255/204 | 72.5 | 153/255/0 | 90 and above | 255/0/0 red |
+  | 40 | 0/0/255 blue | 55 | 0/255/128 | 70 | 255/255/0 yellow |
+  | 45 | 0/128/255 | 60 | 0/255/0 green | 75 | 255/128/0 orange |
+  | 50 | 0/255/255 cyan | 65 | 128/255/0 (ready) | 80 and above | 255/0/0 red |
 
-  A hue changes after two readings in a row in its band, so a dip of the opened door does not flip it.
+  Every reading of the probe (5 s) counts at once, as the cloud scenes did: while the cabin heats by 4 C a minute the
+  colour moves on every 15 s or so. A new hue is taken once a reading is 0.5 C past the edge of the hue shown, so a
+  cabin standing at an edge does not flicker; a dip of the opened door shows. Both controllers fade over 500 ms
+  between two colours (their own setting, 2026-12-14).
 - While a session lasts both lights are kept on - white from its start, then the hue - and the colour is sent again
   every 20 min, before the 30 min auto_off of the controllers runs out; the auto_off stays the safety. The end of a
-  session, whatever ended it, switches both lights off at once.
+  session switches both lights off at once - except an end by the entrance door (45 min without it after ready): that
+  rule cannot tell an empty sauna from people sitting quietly, so nothing is switched off, the auto_off ends the lights
+  within 30 min, and an opening of the door lights them again.
 - The entrance door opened while a light is not on lights it - white below 40 C, the hue from it - at any time of day,
   session or not; outside a session the auto_off ends it.
 - A light switched off by hand during a session (the dashboard, the Shelly app) never ends the session: it is left off
   until the next opening of the door, or until somebody switches it on again - then it follows the cabin again. A
   restart of the service forgets it and lights it again.
 - With `light-service` or this service away there are no colours and no light at the door until it is back; a colour
-  `light-service` refused is sent again 30 s later. The Shelly cloud scenes that did this before are switched off, not
+  `light-service` refused is sent again with the next reading. The Shelly cloud scenes that did this before are switched off, not
   removed. `sauna.lights.automatic` (the manifest) false makes the service only decide and log.
 
 - Its own database `home-automation-sauna` (pool 2), migrated by Flyway - V1 an empty baseline, V2 the table

@@ -112,9 +112,12 @@ sauna:
     cabin-brightness: 1
     vestibule-brightness: 100
     # white at 100 below this (C) - lighting the fire and cleaning; from it a hue every step (C), blue to red at red-from
+    # and red above it - above 80 C the sauna is plainly hot (owner, 2026-12-14: 41 hues, the colour flows)
     white-below: 40
-    red-from: 90
-    step: 2.5
+    red-from: 80
+    step: 1
+    # a new hue once a reading is this far (C) past the edge of the hue shown - no flicker at an edge
+    hysteresis: 0.5
     # while a session lasts each light is sent again this often - before the auto_off of 30 min of the controllers
     resend-every: 20m
     # while false the lights decide and log, and send nothing; the manifest sets it

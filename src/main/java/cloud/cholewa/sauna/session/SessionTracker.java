@@ -115,10 +115,13 @@ public class SessionTracker {
         return tracking.get() != null;
     }
 
-    //whether the sessions are known and the open one, from one read of the state (the lights, HAS-606)
+    //whether the sessions are known, the open one and the last one ended that a rise may reopen, from one read of the
+    //state (the lights, HAS-606)
     public KnownSessions sessions() {
         final Tracking known = tracking.get();
-        return new KnownSessions(known != null, known != null ? known.open() : null);
+        return known == null
+            ? new KnownSessions(false, null, null)
+            : new KnownSessions(true, known.open(), known.rearmable());
     }
 
     //deferred by the lane: what is due is read from what the reading left

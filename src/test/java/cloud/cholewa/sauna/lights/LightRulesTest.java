@@ -4,6 +4,7 @@ import cloud.cholewa.sauna.config.LightsProperties;
 import cloud.cholewa.sauna.lights.LightCommand.Reason;
 import cloud.cholewa.sauna.lights.LightMemory.Sent;
 import cloud.cholewa.sauna.probe.CabinReading;
+import cloud.cholewa.sauna.session.EndedBy;
 import cloud.cholewa.sauna.session.SaunaSession;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -20,8 +21,9 @@ import java.util.Set;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.tuple;
 
-//HAS-606: the look agreed with the owner on 2026-12-14 - white below 40 C, the 21 hues of the "aurora" every 2.5 C from
-//blue to red at 90 C, kept on while a session lasts, off at its end, a light switched off by hand left off until the door
+//HAS-606: the look agreed with the owner on 2026-12-14 - white below 40 C, the 41 hues of the "aurora" every 1 C from
+//blue to red at 80 C, every reading at once past a hysteresis of 0.5 C, kept on while a session lasts, off at its end, a
+//light switched off by hand left off until the door
 class LightRulesTest {
 
     private static final long CABIN = 127;
@@ -32,65 +34,98 @@ class LightRulesTest {
 
     //the values of application.yaml
     private final LightRules rules = new LightRules(new LightsProperties(CABIN, VESTIBULE, 1, 100, new BigDecimal("40"),
-        new BigDecimal("90"), new BigDecimal("2.5"), Duration.ofMinutes(20), true));
+        new BigDecimal("80"), new BigDecimal("1"), new BigDecimal("0.5"), Duration.ofMinutes(20), true));
 
     @ParameterizedTest
-    @CsvSource({"2.19, -1", "39.99, -1", "40.00, 0", "42.49, 0", "42.50, 1", "64.99, 9", "65.00, 10", "77.50, 15",
-        "89.99, 19", "90.00, 20", "118.94, 20"})
+    @CsvSource({"2.19, -1", "39.99, -1", "40.00, 0", "40.99, 0", "41.00, 1", "64.99, 24", "65.00, 25", "70.00, 30",
+        "79.99, 39", "80.00, 40", "110.56, 40"})
     void should_read_the_band_of_the_cabin(final String celsius, final int band) {
         assertThat(rules.bandOf(new BigDecimal(celsius))).isEqualTo(band);
     }
 
-    //the table agreed with the owner: blue at 40 C, green at ready (65 C), yellow at 77.5 C, red from 90 C
+    //the table agreed with the owner: blue at 40 C, cyan at 50 C, green at 60 C, yellow at 70 C, red from 80 C - every
+    //hue its own
     @Test
-    void should_colour_the_vestibule_with_the_21_hues_of_the_aurora() {
+    void should_colour_the_vestibule_with_the_41_hues_of_the_aurora() {
         final List<String> hues = new ArrayList<>();
         for (int band = 0; band <= rules.last(); band++) {
             hues.add(rules.colorOf(VESTIBULE, band).rgbText());
         }
 
-        assertThat(hues).containsExactly("0/0/255", "0/51/255", "0/102/255", "0/153/255", "0/204/255", "0/255/255",
-            "0/255/204", "0/255/153", "0/255/102", "0/255/51", "0/255/0", "51/255/0", "102/255/0", "153/255/0",
-            "204/255/0", "255/255/0", "255/204/0", "255/153/0", "255/102/0", "255/51/0", "255/0/0");
-        assertThat(rules.colorOf(VESTIBULE, 10)).isEqualTo(new LightColor(List.of(0, 255, 0), 0, 100));
+        assertThat(hues).hasSize(41).doesNotHaveDuplicates();
+        assertThat(List.of(hues.get(0), hues.get(5), hues.get(10), hues.get(15), hues.get(20), hues.get(25), hues.get(30),
+            hues.get(35), hues.get(40)))
+            .containsExactly("0/0/255", "0/128/255", "0/255/255", "0/255/128", "0/255/0", "128/255/0", "255/255/0",
+                "255/128/0", "255/0/0");
+        assertThat(rules.colorOf(VESTIBULE, 20)).isEqualTo(new LightColor(List.of(0, 255, 0), 0, 100));
     }
 
     @Test
     void should_dim_a_hue_in_the_cabin_only() {
-        assertThat(rules.colorOf(CABIN, 10)).isEqualTo(new LightColor(List.of(0, 255, 0), 0, 1));
+        assertThat(rules.colorOf(CABIN, 20)).isEqualTo(new LightColor(List.of(0, 255, 0), 0, 1));
     }
 
-    //the white of the cloud scenes, the white channel 0 - both strips are plain RGB
+    //255/255/255 in both (owner, 2026-12-14), the white channel 0 - both strips are plain RGB
     @Test
     void should_light_white_at_full_below_the_hues() {
-        assertThat(rules.colorOf(CABIN, LightRules.WHITE)).isEqualTo(new LightColor(List.of(245, 255, 254), 0, 100));
+        assertThat(rules.colorOf(CABIN, LightRules.WHITE)).isEqualTo(new LightColor(List.of(255, 255, 255), 0, 100));
         assertThat(rules.colorOf(VESTIBULE, LightRules.WHITE))
             .isEqualTo(new LightColor(List.of(255, 255, 255), 0, 100));
     }
 
+    //every reading at once: the heating of 14.12, 4 C a minute - each hue it reaches is shown
     @Test
-    void should_settle_a_new_band_on_the_second_reading_in_a_row() {
+    void should_take_a_new_band_at_once() {
         LightMemory memory = rules.read(LightMemory.initial(), reading("64.0", 0));
-        assertThat(memory.band()).isEqualTo(9);
+        assertThat(memory.band()).isEqualTo(24);
 
-        memory = rules.read(memory, reading("65.5", 30));
-        assertThat(memory.band()).isEqualTo(9);
-        assertThat(memory.candidate()).isEqualTo(10);
+        memory = rules.read(memory, reading("65.5", 5));
+        assertThat(memory.band()).isEqualTo(25);
 
-        memory = rules.read(memory, reading("65.8", 60));
-        assertThat(memory.band()).isEqualTo(10);
-        assertThat(memory.candidate()).isNull();
+        memory = rules.read(memory, reading("67.9", 10));
+        assertThat(memory.band()).isEqualTo(27);
     }
 
-    //the door of 7.12 dipped the cabin for one reading - no flip
-    @Test
-    void should_keep_the_band_through_a_dip_of_one_reading() {
-        LightMemory memory = rules.read(LightMemory.initial(), reading("70.0", 0));
-        memory = rules.read(memory, reading("61.0", 30));
-        memory = rules.read(memory, reading("70.2", 60));
+    //a cabin standing at an edge: the band shown holds until the reading is 0.5 C past it
+    @ParameterizedTest
+    @CsvSource({"65.49, 24", "65.50, 25", "63.51, 24", "63.49, 23"})
+    void should_keep_the_band_within_the_hysteresis_of_its_edges(final String celsius, final int band) {
+        final LightMemory memory = rules.read(rules.read(LightMemory.initial(), reading("64.5", 0)),
+            reading(celsius, 5));
 
-        assertThat(memory.band()).isEqualTo(12);
-        assertThat(memory.candidate()).isNull();
+        assertThat(memory.band()).isEqualTo(band);
+    }
+
+    @ParameterizedTest
+    @CsvSource({"40.49, -1", "40.50, 0"})
+    void should_leave_white_past_the_hysteresis(final String celsius, final int band) {
+        final LightMemory memory = rules.read(rules.read(LightMemory.initial(), reading("39.0", 0)),
+            reading(celsius, 5));
+
+        assertThat(memory.band()).isEqualTo(band);
+    }
+
+    @ParameterizedTest
+    @CsvSource({"79.51, 40", "79.49, 39", "110.0, 40"})
+    void should_leave_red_below_the_hysteresis_only(final String celsius, final int band) {
+        final LightMemory memory = rules.read(rules.read(LightMemory.initial(), reading("95.0", 0)),
+            reading(celsius, 5));
+
+        assertThat(memory.band()).isEqualTo(band);
+    }
+
+    //the dip of 14.12 at 20:13 (91 C to 68 C in 4 min): the colours go down with the cabin and back
+    @Test
+    void should_follow_a_dip_of_the_cabin() {
+        LightMemory memory = rules.read(LightMemory.initial(), reading("91.0", 0));
+        memory = rules.read(memory, reading("75.2", 5));
+        assertThat(memory.band()).isEqualTo(35);
+
+        memory = rules.read(memory, reading("68.0", 10));
+        assertThat(memory.band()).isEqualTo(28);
+
+        memory = rules.read(memory, reading("90.0", 15));
+        assertThat(memory.band()).isEqualTo(40);
     }
 
     //the probe silent: the pass sees the same last reading, it is counted once
@@ -99,9 +134,9 @@ class LightRulesTest {
         final CabinReading reading = reading("65.5", 30);
         LightMemory memory = rules.read(LightMemory.initial(), reading("64.0", 0));
         memory = rules.read(memory, reading);
-        memory = rules.read(memory, reading);
+        final LightMemory again = rules.read(memory, reading);
 
-        assertThat(memory.band()).isEqualTo(9);
+        assertThat(again).isSameAs(memory);
     }
 
     @Test
@@ -216,6 +251,47 @@ class LightRulesTest {
         assertThat(rules.pass(decision.next(), idle(START.plusSeconds(90))).commands()).isEmpty();
     }
 
+    //the door rule cannot tell an empty sauna from people sitting quietly: nothing is switched off, the auto_off of the
+    //controllers ends the lights (owner, 2026-12-14)
+    @Test
+    void should_switch_nothing_off_at_an_end_by_the_door() {
+        final LightMemory memory = sent(known(30), 30, START);
+        final SaunaSession ended = endedBy(EndedBy.DOOR);
+
+        final LightDecision decision = rules.pass(memory,
+            new LightSituation(true, null, ended, Map.of(), START.plus(Duration.ofHours(2))));
+
+        assertThat(decision.commands()).isEmpty();
+        assertThat(decision.next().episode()).isNull();
+    }
+
+    @Test
+    void should_switch_both_off_at_an_end_by_hand() {
+        final LightMemory memory = sent(known(30), 30, START);
+
+        final LightDecision decision = rules.pass(memory,
+            new LightSituation(true, null, endedBy(EndedBy.DASHBOARD), Map.of(), START.plus(Duration.ofHours(2))));
+
+        assertThat(decision.commands()).containsExactly(LightCommand.off(CABIN), LightCommand.off(VESTIBULE));
+    }
+
+    //the session ended by the door reopened by a rise: the same start, followed and lit again
+    @Test
+    void should_light_a_session_reopened_after_an_end_by_the_door() {
+        LightMemory memory = rules.pass(sent(known(30), 30, START),
+            new LightSituation(true, null, endedBy(EndedBy.DOOR), Map.of(), START.plus(Duration.ofHours(2)))).next();
+
+        final LightDecision decision = rules.pass(memory, open(START.plus(Duration.ofMinutes(130))));
+
+        assertThat(decision.commands()).extracting(LightCommand::reason).containsExactly(Reason.SESSION, Reason.SESSION);
+    }
+
+    private static SaunaSession endedBy(final EndedBy endedBy) {
+        final Instant end = START.plus(Duration.ofHours(2));
+        return new SaunaSession(1L, START, new BigDecimal("4.0"), START.plusSeconds(1800), new BigDecimal("95.0"),
+            START.plusSeconds(3600), end, endedBy);
+    }
+
     //a new session after an end starts with nothing sent and nothing held
     @Test
     void should_light_a_new_session_anew() {
@@ -269,7 +345,7 @@ class LightRulesTest {
     }
 
     private LightMemory known(final int band) {
-        return new LightMemory(band, null, START, null, Map.of(), Set.of());
+        return new LightMemory(band, START, null, Map.of(), Set.of());
     }
 
     //both lights took the colour of the band at that time, in the session of START

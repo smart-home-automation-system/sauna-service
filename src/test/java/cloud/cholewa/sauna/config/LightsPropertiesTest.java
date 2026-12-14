@@ -12,8 +12,9 @@ import java.time.Duration;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-//The lights of the sauna (HAS-606): the look agreed with the owner on 2026-12-14 as application.yaml gives it, the
-//commands sent only when the manifest says so, the re-send before the auto_off of 30 min of the controllers
+//The lights of the sauna (HAS-606): the look agreed with the owner on 2026-12-14 as application.yaml gives it (red from
+//80 C, a hue every 1 C, the hysteresis of 0.5 C), the commands sent only when the manifest says so, the re-send before
+//the auto_off of 30 min of the controllers
 class LightsPropertiesTest {
 
     private final ApplicationContextRunner contextRunner = new ApplicationContextRunner()
@@ -27,8 +28,8 @@ class LightsPropertiesTest {
         contextRunner
             .withPropertyValues("spring.profiles.active=home")
             .run(context -> assertThat(context.getBean(LightsProperties.class))
-                .isEqualTo(new LightsProperties(127, 128, 1, 100, new BigDecimal("40"), new BigDecimal("90"),
-                    new BigDecimal("2.5"), Duration.ofMinutes(20), false)));
+                .isEqualTo(new LightsProperties(127, 128, 1, 100, new BigDecimal("40"), new BigDecimal("80"),
+                    new BigDecimal("1"), new BigDecimal("0.5"), Duration.ofMinutes(20), false)));
     }
 
     @Test
@@ -57,7 +58,14 @@ class LightsPropertiesTest {
     @Test
     void should_not_start_with_a_scale_of_no_hue() {
         contextRunner
-            .withPropertyValues("spring.profiles.active=home", "sauna.lights.red-from=41")
+            .withPropertyValues("spring.profiles.active=home", "sauna.lights.red-from=40.5")
+            .run(context -> assertThat(context).hasFailed());
+    }
+
+    @Test
+    void should_not_start_with_a_hysteresis_outside_its_bounds() {
+        contextRunner
+            .withPropertyValues("spring.profiles.active=home", "sauna.lights.hysteresis=-0.1")
             .run(context -> assertThat(context).hasFailed());
     }
 
