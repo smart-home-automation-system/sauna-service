@@ -28,7 +28,7 @@ import java.util.Optional;
 //reading (six polls), and while there is none; the plug is not reachable after PLUG_STALE_AFTER without an answer (four
 //polls). The times are answered to the second, as the history answers its buckets. Since HAS-596 the switch of the
 //automation of the preheat, read and set; since HAS-605 the entrance door as it last reported, its last report read
-//back from the database once after a start
+//back from the database once after a start; since HAS-602 the forecast of the readiness of a heating session
 @Service
 @RequiredArgsConstructor
 public class SaunaService {
@@ -62,35 +62,34 @@ public class SaunaService {
     }
 
     private SaunaReply now() {
-        final SaunaReply.Session session = sessionTracker.open().map(this::session).orElse(null);
-        final SaunaReply.Preheat preheat = preheat();
-        final SaunaReply.Door door = doorSensor.last().map(this::door).orElse(null);
-        return cabinProbe.last()
-            .map(reading -> reply(reading, session, preheat, door))
-            .orElseGet(() -> new SaunaReply(null, null, true, session, preheat, door));
+        final Optional<CabinReading> reading = cabinProbe.last();
+        final boolean stale = reading.map(this::isStale).orElse(true);
+        final SaunaReply.Session session = sessionTracker.open().map(open -> session(open, stale)).orElse(null);
+        return new SaunaReply(
+            reading.map(CabinReading::celsius).orElse(null),
+            reading.map(CabinReading::at).map(this::local).orElse(null),
+            stale,
+            session,
+            preheat(),
+            doorSensor.last().map(this::door).orElse(null));
     }
 
-    private SaunaReply reply(final CabinReading reading, final SaunaReply.Session session,
-                             final SaunaReply.Preheat preheat, final SaunaReply.Door door) {
-        return new SaunaReply(
-            reading.celsius(),
-            local(reading.at()),
-            !clock.instant().isBefore(reading.at().plus(STALE_AFTER)),
-            session,
-            preheat,
-            door);
+    private boolean isStale(final CabinReading reading) {
+        return !clock.instant().isBefore(reading.at().plus(STALE_AFTER));
     }
 
     private SaunaReply.Door door(final DoorReport report) {
         return new SaunaReply.Door(report.state().getValue(), local(report.at()));
     }
 
-    private SaunaReply.Session session(final SaunaSession open) {
+    //the forecast of the readiness (HAS-602) only from a cabin read lately: a line drawn from old readings is a guess
+    private SaunaReply.Session session(final SaunaSession open, final boolean stale) {
         return new SaunaReply.Session(
             open.isReady() ? "ready" : "heating",
             local(open.startedAt()),
             open.isReady() ? local(open.readyAt()) : null,
-            open.peakTemperature());
+            open.peakTemperature(),
+            stale ? null : sessionTracker.readyForecast().map(this::local).orElse(null));
     }
 
     private SaunaReply.Preheat preheat() {

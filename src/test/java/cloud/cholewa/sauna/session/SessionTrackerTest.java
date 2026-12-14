@@ -69,7 +69,7 @@ class SessionTrackerTest {
 
     @BeforeEach
     void setUp() {
-        sut = new SessionTracker(new SessionRules(PROPERTIES), repository, doorRepository, PROPERTIES, notifier, clock);
+        sut = new SessionTracker(new SessionRules(PROPERTIES), new ReadyForecast(PROPERTIES), repository, doorRepository, PROPERTIES, notifier, clock);
         //the broker does not confirm unless a test says so: nothing is marked told
         lenient().when(notifier.tell(any())).thenReturn(Mono.just(false));
         //the door never reported unless a test says so
@@ -104,6 +104,21 @@ class SessionTrackerTest {
         verify(repository, times(1)).open();
         verify(repository, never()).rearmable(any());
         verify(repository, times(1)).save(open.withPeak(reading(1, "41.00")));
+    }
+
+    //HAS-602: nothing before the database was read; then the line of the readings it followed, 2 C a minute to 65 C
+    @Test
+    void should_forecast_the_readiness_from_the_readings_it_followed() {
+        idleDatabase();
+        when(repository.save(any())).thenAnswer(invocation -> Mono.just(invocation.<SaunaSession>getArgument(0).withId(9L)));
+
+        assertThat(sut.readyForecast()).isEmpty();
+
+        for (int minute = 0; minute <= 10; minute++) {
+            sut.observe(reading(minute, String.valueOf(25 + 2 * minute))).as(StepVerifier::create).verifyComplete();
+        }
+
+        assertThat(sut.readyForecast()).contains(EVENING.plus(Duration.ofMinutes(10)).plus(Duration.ofSeconds(600)));
     }
 
     @Test

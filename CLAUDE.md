@@ -6,7 +6,7 @@ sessions, tell the household about them (`sauna started` / `sauna ready` / `saun
 the preheat plug of the vestibule and colour the lights of the sauna. Scaffolded in HAS-591 from `water-service` (the
 `new-service` skill), in the shape of `boiler-service` for the broker and the database; the probe is HAS-592, the
 sessions HAS-593, the messages HAS-594, the preheat HAS-595 / HAS-596, the route of the gateway HAS-597, the dashboard
-HAS-599; the sauna leaves `heating-service` with HAS-601.
+HAS-599; the sauna leaves `heating-service` with HAS-601; the forecast of "ready at" HAS-602.
 
 Part of the smart-home-automation-system organization — org-wide conventions, the
 repository map and working rules come from the workspace-level context
@@ -198,6 +198,16 @@ review - the owner had Claude scaffold the service (HAS-591) and reviews it in I
   with the door log of the Shelly cloud
   (`src/test/resources/sessions/door-2026-12-07.csv`): the last report 21:18:08, ended at 22:03 instead of 23:07. **No
   silence alert**: the sensor speaks only on a move. Its two cloud scenes (LIGHT ON, LIGHT COOLING) stay until HAS-606.
+- **The forecast of the readiness (HAS-602)**: `ReadyForecast` (pure) reads `Tracking.recent` - the readings of the
+  window of the start rule, so `start-within` must cover its 5 min - and carries the rise from the last reading at or
+  before 5 min ago to the last one on to `ready-above`; only for a heating session, the cabin at 20 C or more
+  (`FROM`), no reading in the window below the one before it, at least 1 C a minute (`LEAST_RISE`). The numbers
+  are constants, tuned on the recorded sessions, not properties. `SessionTracker.readyForecast()`;
+  `SaunaService` answers it as `session.readyForecastAt` only while the cabin is not stale. `ReadyForecastReplayTest`
+  replays every reading of the six recorded sessions (the fixture of heating-service and
+  `src/test/resources/sessions/cabin-2026-12-10-to-12-13.csv`, the rows of `cabin_temperature` of 10.12, 11.12 and
+  13.12 read once through DataGrip) and pins the table of the README: never more than 5 min off in the last 10 min
+  before ready (worst 3.9). A later session in a hard frost is added to that fixture and the table.
 - A migration is rehearsed against a throwaway PostgreSQL in Docker that speaks SSL, never by a local run against
   production - done for V1 (HAS-591) and V2 (HAS-592: the 0.1.0 image applied V1, the new build V2 as a non-owner after
   the grant, over TLS; a second start migrated nothing) and V4 (HAS-594: the 0.3.0 image applied V1-V3, an open row
