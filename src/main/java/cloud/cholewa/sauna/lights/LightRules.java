@@ -164,6 +164,6 @@ public class LightRules {
     //one channel of the hue at full saturation and value - n 5 red, 3 green, 1 blue
     private static int channel(final int n, final double hue) {
         final double k = (n + hue / 60) % 6;
-        return (int) Math.round(255 * (1 - Math.max(0, Math.min(Math.min(k, 4 - k), 1))));
+        return (int) Math.round(255 * (1 - Math.clamp(Math.min(k, 4 - k), 0.0, 1.0)));
     }
 }
