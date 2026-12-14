@@ -30,8 +30,7 @@ The wood-fired sauna of the house, part of the
 [smart-home-automation-system](https://github.com/smart-home-automation-system) (epic HAS-588). The service will read
 the cabin probe and keep its history, detect the sessions from the cabin temperature, tell the household when the sauna
 was lit, when it is ready and when its heating stalls, switch the preheat of the vestibule with the session and colour
-the lights of the sauna by the cabin temperature. The sauna leaves `heating-service` once this service reads the probe
-itself.
+the lights of the sauna by the cabin temperature. The sauna left `heating-service` with HAS-601.
 
 Today it reads the cabin probe and keeps its history (HAS-592):
 
@@ -106,13 +105,46 @@ and says when a heating session will be ready (HAS-602):
   Below 20 C the line was 5 to 35 min late (the fire still speeding up), hence the bound. No session in a hard frost
   was recorded yet; a slower rise there gives a later forecast, or none below 1 C a minute.
 
+and colours the two lights of the sauna by the cabin (HAS-606, the look agreed with the owner on 2026-12-14):
+
+- Both lights (SAUNA MAIN of the cabin and SAUNA COOLING of the vestibule, RGBW2 controllers with plain RGB strips) are
+  switched through `light-service` under the source `sauna`. Below 40 C they are white at full brightness - the light
+  of lighting the fire and cleaning. From 40 C a hue every 2.5 C, evenly from blue to red at 90 C and above - the
+  "aurora" - ready (65 C) falls on green, yellow at 77.5 C; the cabin glows at 1 %, the vestibule (dark mahogany)
+  shines at 100 %:
+
+  | C | RGB | C | RGB | C | RGB |
+  |---|---|---|---|---|---|
+  | 40 | 0/0/255 blue | 57.5 | 0/255/153 | 75 | 204/255/0 |
+  | 42.5 | 0/51/255 | 60 | 0/255/102 | 77.5 | 255/255/0 yellow |
+  | 45 | 0/102/255 | 62.5 | 0/255/51 | 80 | 255/204/0 |
+  | 47.5 | 0/153/255 | 65 | 0/255/0 green (ready) | 82.5 | 255/153/0 |
+  | 50 | 0/204/255 | 67.5 | 51/255/0 | 85 | 255/102/0 orange |
+  | 52.5 | 0/255/255 cyan | 70 | 102/255/0 | 87.5 | 255/51/0 ember |
+  | 55 | 0/255/204 | 72.5 | 153/255/0 | 90 and above | 255/0/0 red |
+
+  A hue changes after two readings in a row in its band, so a dip of the opened door does not flip it.
+- While a session lasts both lights are kept on - white from its start, then the hue - and the colour is sent again
+  every 20 min, before the 30 min auto_off of the controllers runs out; the auto_off stays the safety. The end of a
+  session, whatever ended it, switches both lights off at once.
+- The entrance door opened while a light is not on lights it - white below 40 C, the hue from it - at any time of day,
+  session or not; outside a session the auto_off ends it.
+- A light switched off by hand during a session (the dashboard, the Shelly app) never ends the session: it is left off
+  until the next opening of the door, or until somebody switches it on again - then it follows the cabin again. A
+  restart of the service forgets it and lights it again.
+- With `light-service` or this service away there are no colours and no light at the door until it is back; a colour
+  `light-service` refused is sent again 30 s later. The Shelly cloud scenes that did this before are switched off, not
+  removed. `sauna.lights.automatic` (the manifest) false makes the service only decide and log.
+
 - Its own database `home-automation-sauna` (pool 2), migrated by Flyway - V1 an empty baseline, V2 the table
   `cabin_temperature`, V3 the table `sauna_session`, V4 what the household was told of each session, V5 the table `sauna_preheat`,
   V6 the switch of its automation, V7 the table `sauna_door_event`.
 - One broker connection, to the virtual host `/notification`, for the `NotificationPublisher` of `cholewa-commons` (the
   technical channel and the household events); nothing is consumed - the devices are read over HTTP.
 - Calls `database-service` for the household profiles (the end of a session and the preheat by hand), and
-  `energy-service` for its load shedding (`GET /home/energy/status`, only when the automation is about to switch on).
+  `energy-service` for its load shedding (`GET /home/energy/status`, only when the automation is about to switch on),
+  and `light-service` (0.16.0 or later) for the two lights of the sauna (`GET` and `POST /home/light/{id}`, `POST
+  /home/light/{id}/color`, source `sauna`).
 - Base path `/home/sauna`; routed by `api-gateway-service` from HAS-597 (`/sauna/**`, every method - the door sensor
   reaches `/events/gen1` through it).
 - Spring Boot 4.2.0, Java 21; `cholewa-commons` 2.0.0, `smart-home-sdk` 1.31.0, `shelly-client` 2.9.0.
@@ -139,7 +171,8 @@ mvn spring-boot:run -Dspring-boot.run.profiles=home,local
 ```
 
 The application listens on `6019`, Actuator on `8019` (in the cluster `6200` / `8200`). The start is refused without
-`database-password`, `sauna-probe-address` (the host of the cabin probe) or `sauna-preheat-address` (the host of the preheat plug) - a local run reads the real devices (`sauna-preheat-automatic`, false without it, lets the automation send its commands); the other connection settings are `database-host`, `database-port`, `database-name`,
+`database-password`, `sauna-probe-address` (the host of the cabin probe) or `sauna-preheat-address` (the host of the preheat plug) - a local run reads the real devices (`sauna-preheat-automatic`, false without it, lets the automation send its commands;
+`sauna-lights-automatic`, false without it, lets the lights send theirs through `light-service` on `localhost:6012`); the other connection settings are `database-host`, `database-port`, `database-name`,
 `database-user` and, optionally, `flyway-url`. A local run takes `rabbitmq-password` only to publish a notification,
 and publishes into the `dev` queues.
 
