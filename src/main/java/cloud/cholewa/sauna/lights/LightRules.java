@@ -17,11 +17,14 @@ import java.util.Optional;
  * The lights of the sauna following the cabin (HAS-606, the look agreed with the owner on 2026-12-14). Pure - every
  * pass gives what it sees, and gets what to send and what to remember.
  * <ul>
- *     <li>The band of the cabin: white below {@code white-below} (40 C), from it a hue every {@code step} (2.5 C) - the
- *     "aurora", evenly from blue (hue 240) to red (hue 0) at {@code red-from} (90 C) and above; ready (65 C) falls on
- *     green. A band changes after two readings in a row in it, so a dip of the opened door does not flip it.</li>
- *     <li>White is both lights at 100 (the cabin 245/255/254, the vestibule 255/255/255 - what the cloud scenes sent);
- *     a hue is the cabin at {@code cabin-brightness} (1) and the vestibule at {@code vestibule-brightness} (100). The
+ *     <li>The band of the cabin: white below {@code white-below} (40 C), from it a hue every {@code step} (1 C) - the
+ *     "aurora", evenly from blue (hue 240) to red (hue 0) at {@code red-from} (80 C) and above, 41 hues; ready (65 C)
+ *     falls on yellow-green. Every reading counts at once - the colour follows the cabin within a reading of the probe,
+ *     as the cloud scenes did (owner, 2026-12-14, after the session of that evening: two readings in a row of 30 s left
+ *     whole bands out while the cabin heated by 4 C a minute). A new band is taken once a reading is {@code hysteresis}
+ *     (0.5 C) past the edge of the band shown, so a cabin standing at an edge does not flicker.</li>
+ *     <li>White is both lights at 255/255/255 at 100 (owner, 2026-12-14 - the 245/255/254 of the cloud scenes for the
+ *     cabin dropped); a hue is the cabin at {@code cabin-brightness} (1) and the vestibule at {@code vestibule-brightness} (100). The
  *     white channel is always 0: both strips are plain RGB.</li>
  *     <li>While a session lasts both lights are kept on in the colour of the band: sent at its start (or the first pass
  *     of the pod in it), at every change of the band, and again every {@code resend-every} (20 min) before the auto_off
@@ -64,26 +67,38 @@ public class LightRules {
     LightColor colorOf(final long light, final int band) {
         final boolean cabin = light == properties.cabin();
         if (band == WHITE) {
-            return cabin ? LightColor.of(245, 255, 254, FULL) : LightColor.of(255, 255, 255, FULL);
+            return LightColor.of(255, 255, 255, FULL);
         }
         final int brightness = cabin ? properties.cabinBrightness() : properties.vestibuleBrightness();
         final double hue = BLUE - BLUE * band / last();
         return LightColor.of(channel(5, hue), channel(3, hue), channel(1, hue), brightness);
     }
 
-    //a new reading of the cabin counted once; the band settles on the second reading in a row in it
+    //a new reading of the cabin counted once and at once; the band shown changes once the reading is past its edges by
+    //the hysteresis
     public LightMemory read(final LightMemory memory, final CabinReading reading) {
         if (reading == null || reading.at().equals(memory.readingAt())) {
             return memory;
         }
-        final int band = bandOf(reading.celsius());
-        if (memory.band() == null || band == memory.band()) {
-            return memory.read(band, null, reading.at());
-        }
-        if (Integer.valueOf(band).equals(memory.candidate())) {
-            return memory.read(band, null, reading.at());
-        }
-        return memory.read(memory.band(), band, reading.at());
+        final Integer shown = memory.band();
+        final int band = shown == null || pastEdges(shown, reading.celsius()) ? bandOf(reading.celsius()) : shown;
+        return memory.read(band, reading.at());
+    }
+
+    //below the lower edge or above the upper one of the band shown by more than the hysteresis; white has no lower edge,
+    //red no upper one
+    private boolean pastEdges(final int shown, final BigDecimal celsius) {
+        final BigDecimal hysteresis = properties.hysteresis();
+        final boolean below = shown != WHITE
+            && celsius.compareTo(edge(shown).subtract(hysteresis)) < 0;
+        final boolean above = shown != last()
+            && celsius.compareTo(edge(shown + 1).add(hysteresis)) >= 0;
+        return below || above;
+    }
+
+    //where a band starts (C)
+    private BigDecimal edge(final int band) {
+        return properties.whiteBelow().add(properties.step().multiply(BigDecimal.valueOf(band)));
     }
 
     //one pass, after the reading of the pass was read

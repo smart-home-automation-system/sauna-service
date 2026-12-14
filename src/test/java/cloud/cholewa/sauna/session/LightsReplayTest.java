@@ -24,7 +24,8 @@ import static cloud.cholewa.sauna.session.RecordedCabin.HOUSE;
 import static org.assertj.core.api.Assertions.assertThat;
 
 //HAS-606: the evening of 7.12 as it was recorded, replayed through the rules of the sessions and of the lights, light-service
-//taking every command - the colours of the cabin light from the start to the end, each band once, no flip of the door dips
+//taking every command - the colours of the cabin light from the start to the end, every reading at once past the
+//hysteresis of 0.5 C (owner, 2026-12-14)
 class LightsReplayTest {
 
     private static final DateTimeFormatter MINUTE = DateTimeFormatter.ofPattern("HH:mm");
@@ -35,11 +36,12 @@ class LightsReplayTest {
         new BigDecimal("3"), Duration.ofMinutes(10), new BigDecimal("65"), new BigDecimal("62"), Duration.ofMinutes(10),
         Duration.ofMinutes(90), Duration.ofMinutes(20), new BigDecimal("50"), Duration.ofMinutes(45)));
     private final LightRules lights = new LightRules(new LightsProperties(CABIN, 128, 1, 100, new BigDecimal("40"),
-        new BigDecimal("90"), new BigDecimal("2.5"), Duration.ofMinutes(20), true));
+        new BigDecimal("80"), new BigDecimal("1"), new BigDecimal("0.5"), Duration.ofMinutes(20), true));
 
     //white while the fire is lit, then the hues as the cabin heats - the heating-service fixture is a reading a minute,
-    //so a band settles within two minutes; the swings of 20:08-20:42 are the cabin itself (the door and the stove),
-    //each held at least two readings; the colour sent again every 20 min at the top; off at the end by cooling
+    //so at 3 C a minute a hue of three; the dips of 19:48 and 20:17-20:25 are the cabin itself (the door and the stove),
+    //followed down and back; red from 80 C sent again every 20 min; down the hues while it cools; off at the end by
+    //cooling
     @Test
     void should_colour_the_evening_of_7_12() {
         final List<String> events = replay(RecordedCabin.between(LocalDateTime.of(2026, 12, 7, 18, 0),
@@ -47,35 +49,66 @@ class LightsReplayTest {
 
         assertThat(events).containsExactly(
             "session -1 19:22 2.31",
-            "band 2 19:38 46.44",
-            "band 9 19:44 64.25",
-            "band 12 19:53 70.38",
-            "band 13 19:54 74.62",
-            "band 15 19:57 79.00",
-            "band 16 19:59 80.81",
-            "band 17 20:05 82.75",
-            "band 16 20:08 82.19",
-            "band 17 20:14 82.56",
-            "band 15 20:24 79.94",
-            "band 20 20:31 92.25",
-            "band 17 20:40 84.62",
-            "band 20 20:42 95.50",
-            "resend 20 21:02 98.94",
-            "resend 20 21:23 101.38",
-            "resend 20 21:43 94.31",
-            "band 19 21:53 89.38",
-            "band 18 21:58 87.00",
-            "band 17 22:04 84.31",
-            "band 16 22:09 81.94",
-            "band 15 22:15 79.06",
-            "band 14 22:20 76.94",
-            "band 13 22:26 74.69",
-            "band 12 22:32 71.62",
-            "band 11 22:38 69.12",
-            "band 10 22:44 66.81",
-            "band 9 22:50 64.56",
-            "band 8 22:57 61.94",
-            "band 7 23:04 59.44",
+            "band 3 19:36 43.31",
+            "band 6 19:37 46.44",
+            "band 9 19:38 49.50",
+            "band 12 19:39 52.62",
+            "band 15 19:40 55.62",
+            "band 18 19:41 58.56",
+            "band 21 19:42 61.50",
+            "band 24 19:43 64.25",
+            "band 26 19:44 66.75",
+            "band 29 19:45 69.12",
+            "band 31 19:46 71.12",
+            "band 33 19:47 73.12",
+            "band 27 19:48 67.12",
+            "band 23 19:49 63.00",
+            "band 25 19:50 65.12",
+            "band 28 19:51 68.06",
+            "band 30 19:52 70.38",
+            "band 32 19:53 72.62",
+            "band 34 19:54 74.62",
+            "band 36 19:55 76.50",
+            "band 37 19:56 77.94",
+            "band 39 19:57 79.00",
+            "band 40 19:59 80.81",
+            "band 30 20:17 70.25",
+            "band 25 20:18 65.44",
+            "band 22 20:19 62.88",
+            "band 27 20:20 67.06",
+            "band 31 20:21 71.94",
+            "band 36 20:22 76.19",
+            "band 39 20:23 79.94",
+            "band 40 20:24 80.69",
+            "band 36 20:25 76.44",
+            "band 39 20:26 79.75",
+            "band 40 20:27 82.62",
+            "resend 40 20:47 94.12",
+            "resend 40 21:08 105.88",
+            "resend 40 21:28 101.12",
+            "resend 40 21:48 92.31",
+            "resend 40 22:08 82.44",
+            "band 39 22:15 79.06",
+            "band 38 22:17 78.31",
+            "band 37 22:19 77.44",
+            "band 36 22:21 76.44",
+            "band 35 22:24 75.19",
+            "band 34 22:26 74.31",
+            "band 33 22:28 73.38",
+            "band 32 22:31 72.00",
+            "band 31 22:33 71.25",
+            "band 30 22:35 70.38",
+            "band 29 22:38 69.12",
+            "band 28 22:40 68.25",
+            "band 27 22:43 67.19",
+            "band 26 22:45 66.44",
+            "band 25 22:48 65.19",
+            "band 24 22:51 64.06",
+            "band 23 22:53 63.44",
+            "band 22 22:56 62.31",
+            "band 21 22:59 61.19",
+            "band 20 23:02 60.19",
+            "band 19 23:04 59.44",
             "off 23:07 58.56");
     }
 

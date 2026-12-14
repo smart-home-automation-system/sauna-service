@@ -3,7 +3,6 @@ package cloud.cholewa.sauna.lights;
 import cloud.cholewa.commons.scheduling.ScheduledPass;
 import cloud.cholewa.sauna.config.LightsProperties;
 import cloud.cholewa.sauna.lights.LightMemory.Sent;
-import cloud.cholewa.sauna.probe.CabinProbe;
 import cloud.cholewa.sauna.probe.CabinReading;
 import cloud.cholewa.sauna.session.KnownSessions;
 import cloud.cholewa.sauna.session.SerialLane;
@@ -18,13 +17,16 @@ import reactor.util.context.ContextView;
 import java.math.BigDecimal;
 import java.time.Clock;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicReference;
 
 /**
- * The lights of the sauna following the cabin (HAS-606): every 30 s the last reading of the probe and the open session
- * through {@link LightRules}, and at every opening of the entrance door the light at the door. The commands go to
+ * The lights of the sauna following the cabin (HAS-606): every reading of the probe (every 5 s) at once, and every 30 s
+ * whatever the probe says, the open session through {@link LightRules}; at every opening of the entrance door the light
+ * at the door. While a session is open the lights are read from light-service when a command is due, and at least every
+ * {@link #READ_EVERY} - a pass every 5 s would otherwise read both lights every 5 s. The commands go to
  * light-service under the source {@code sauna}, one after the other, each sent once - a colour refused is sent again by
  * the next pass, an off is not (the auto_off of the controller ends the light within 30 min anyway). The pass and the
  * door run one at a time through a {@link SerialLane}; what the lights know is in memory ({@link LightMemory}).
@@ -42,28 +44,34 @@ public class SaunaLights {
     static final Duration LIMIT = Duration.ofSeconds(29);
     //the door waits for a pass in the lane before it at most, then its own reads and commands
     static final Duration DOOR_LIMIT = LIMIT.plus(LIMIT);
+    //while a session is open and nothing is due, the lights are read this often - a light switched off by somebody, or
+    //on again, is seen within it
+    static final Duration READ_EVERY = Duration.ofSeconds(30);
 
     private final LightRules rules;
     private final LightClient client;
-    private final CabinProbe probe;
     private final SessionTracker sessions;
     private final LightsProperties properties;
     private final Clock clock;
 
     private final SerialLane lane = new SerialLane();
     private final AtomicReference<LightMemory> memory = new AtomicReference<>(LightMemory.initial());
+    //the lights as last read, and when; read again when a command is due or READ_EVERY passed
+    private final AtomicReference<Map<Long, LightReading>> lightsSeen = new AtomicReference<>(Map.of());
+    private final AtomicReference<Instant> lightsReadAt = new AtomicReference<>();
+    //the pass for a reading waiting in the lane, null while none waits; the readings meanwhile need no pass of their own
+    //- it takes the newest. Its own token, so the end of a pass never clears the token of the next one
+    private final AtomicReference<Object> waitingPass = new AtomicReference<>();
 
     public SaunaLights(
         final LightRules rules,
         final LightClient client,
-        final CabinProbe probe,
         final SessionTracker sessions,
         final LightsProperties properties,
         final Clock clock
     ) {
         this.rules = rules;
         this.client = client;
-        this.probe = probe;
         this.sessions = sessions;
         this.properties = properties;
         this.clock = clock;
@@ -74,10 +82,20 @@ public class SaunaLights {
         return ScheduledPass.bounded("sauna lights", LIMIT, this::pass);
     }
 
+    //a reading of the probe: counted at once, and a pass for it run on its own - the pass of the probe never waits for
+    //light-service; while one waits for the lane, a newer reading rides with it
+    public Mono<Void> observe(final CabinReading reading) {
+        return Mono.deferContextual(context -> Mono.fromRunnable(() -> followTheReading(reading, context)));
+    }
+
     //the entrance door opened: completes at once and lights the door on its own, so the call of the sensor never waits
     //for light-service; the trace of the report goes on
     public Mono<Void> doorOpened() {
         return Mono.deferContextual(context -> Mono.fromRunnable(() -> lightTheDoor(context)));
+    }
+
+    void counted(final CabinReading reading) {
+        memory.updateAndGet(known -> rules.read(known, reading));
     }
 
     Mono<Void> pass() {
@@ -88,6 +106,26 @@ public class SaunaLights {
         return lane.run(this::forTheDoor);
     }
 
+    private void followTheReading(final CabinReading reading, final ContextView context) {
+        counted(reading);
+        final Object token = new Object();
+        if (!waitingPass.compareAndSet(null, token)) {
+            return;
+        }
+        lane.run(() -> followTheNewest(token))
+            .timeout(LIMIT)
+            .doFinally(signal -> waitingPass.compareAndSet(token, null))
+            .onErrorResume(this::passFailed)
+            .contextWrite(context)
+            .subscribe();
+    }
+
+    //no longer waiting: a reading that comes while this pass runs gets a pass of its own
+    private Mono<Void> followTheNewest(final Object token) {
+        waitingPass.compareAndSet(token, null);
+        return follow();
+    }
+
     private void lightTheDoor(final ContextView context) {
         door()
             .timeout(DOOR_LIMIT)
@@ -96,25 +134,40 @@ public class SaunaLights {
             .subscribe();
     }
 
-    //the reading of the pass counted, then the lights read while a session is open, then the decision - on the session
-    //as it stood at the start of the pass, read once
+    //the decision on the lights as last read; while a session is open the lights are read again first when that decision
+    //sends anything or they were read READ_EVERY ago, and the decision taken anew - on the session as it stood at the
+    //start of the pass, read once
     private Mono<Void> follow() {
-        final CabinReading reading = probe.last().orElse(null);
-        memory.updateAndGet(known -> rules.read(known, reading));
-        final LightSituation seen = situation(Map.of());
-        return Mono.justOrEmpty(seen.session())
-            .flatMap(open -> readLights())
-            .map(seen::withLights)
-            .defaultIfEmpty(seen)
+        final LightSituation seen = situation(lightsSeen.get());
+        final LightDecision decision = rules.pass(memory.get(), seen);
+        return Mono.just(seen)
+            .filter(situation -> situation.session() != null && readDue(decision, situation.at()))
+            .flatMap(this::readAgain)
             .map(situation -> rules.pass(memory.get(), situation))
+            .defaultIfEmpty(decision)
             .flatMap(this::acted)
             .onErrorResume(this::passFailed);
     }
 
+    private boolean readDue(final LightDecision decision, final Instant now) {
+        final Instant readAt = lightsReadAt.get();
+        return !decision.commands().isEmpty() || readAt == null || !now.isBefore(readAt.plus(READ_EVERY));
+    }
+
+    private Mono<LightSituation> readAgain(final LightSituation seen) {
+        return readLights()
+            .doOnNext(this::seenNow)
+            .map(seen::withLights);
+    }
+
+    private void seenNow(final Map<Long, LightReading> lights) {
+        lightsSeen.set(lights);
+        lightsReadAt.set(clock.instant());
+    }
+
     private Mono<Void> forTheDoor() {
         final LightSituation seen = situation(Map.of());
-        return readLights()
-            .map(seen::withLights)
+        return readAgain(seen)
             .map(situation -> rules.door(memory.get(), situation))
             .flatMap(this::acted);
     }

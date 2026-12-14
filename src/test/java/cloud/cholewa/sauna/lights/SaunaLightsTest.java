@@ -3,7 +3,6 @@ package cloud.cholewa.sauna.lights;
 import cloud.cholewa.sauna.MovableClock;
 import cloud.cholewa.sauna.config.LightsProperties;
 import cloud.cholewa.sauna.lights.LightCommand.Reason;
-import cloud.cholewa.sauna.probe.CabinProbe;
 import cloud.cholewa.sauna.probe.CabinReading;
 import cloud.cholewa.sauna.session.KnownSessions;
 import cloud.cholewa.sauna.session.SaunaSession;
@@ -14,12 +13,12 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import reactor.core.publisher.Mono;
+import reactor.core.publisher.Sinks;
 import reactor.test.StepVerifier;
 
 import java.math.BigDecimal;
 import java.time.Duration;
 import java.time.Instant;
-import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
@@ -45,8 +44,6 @@ class SaunaLightsTest {
     @Mock
     private LightClient client;
     @Mock
-    private CabinProbe probe;
-    @Mock
     private SessionTracker sessions;
 
     private final MovableClock clock = new MovableClock(START);
@@ -55,7 +52,6 @@ class SaunaLightsTest {
     void setUp() {
         lenient().when(sessions.sessions()).thenReturn(IDLE);
         lenient().when(client.read(any(Long.class))).thenReturn(Mono.just(LightReading.unknown()));
-        lenient().when(probe.last()).thenReturn(Optional.of(new CabinReading(new BigDecimal("12.0"), START)));
     }
 
     @Test
@@ -66,7 +62,7 @@ class SaunaLightsTest {
 
         sut.pass().as(StepVerifier::create).verifyComplete();
 
-        verify(client).send(new LightCommand(CABIN, LightColor.of(245, 255, 254, 100), LightRules.WHITE,
+        verify(client).send(new LightCommand(CABIN, LightColor.of(255, 255, 255, 100), LightRules.WHITE,
             Reason.SESSION));
         verify(client).send(new LightCommand(VESTIBULE, LightColor.of(255, 255, 255, 100), LightRules.WHITE,
             Reason.SESSION));
@@ -85,7 +81,7 @@ class SaunaLightsTest {
         clock.advance(Duration.ofSeconds(30));
         sut.pass().as(StepVerifier::create).verifyComplete();
 
-        verify(client, times(2)).send(new LightCommand(CABIN, LightColor.of(245, 255, 254, 100), LightRules.WHITE,
+        verify(client, times(2)).send(new LightCommand(CABIN, LightColor.of(255, 255, 255, 100), LightRules.WHITE,
             Reason.SESSION));
         verify(client, times(1)).send(new LightCommand(VESTIBULE, LightColor.of(255, 255, 255, 100),
             LightRules.WHITE, Reason.SESSION));
@@ -134,7 +130,7 @@ class SaunaLightsTest {
 
         sut(true).door().as(StepVerifier::create).verifyComplete();
 
-        verify(client).send(new LightCommand(CABIN, LightColor.of(245, 255, 254, 100), LightRules.WHITE, Reason.DOOR));
+        verify(client).send(new LightCommand(CABIN, LightColor.of(255, 255, 255, 100), LightRules.WHITE, Reason.DOOR));
         verify(client, times(1)).send(any());
     }
 
@@ -146,9 +142,88 @@ class SaunaLightsTest {
         sut(true).doorOpened().as(StepVerifier::create).verifyComplete();
     }
 
+    //a reading of the probe gets a pass at once: the new hue leaves for light-service within the reading, and the pass of
+    //the probe does not wait for it
+    @Test
+    void should_follow_a_reading_at_once() {
+        when(sessions.sessions()).thenReturn(OPEN);
+        when(client.send(any())).thenReturn(Mono.empty());
+        final SaunaLights sut = sut(true);
+        sut.pass().as(StepVerifier::create).verifyComplete();
+        clock.advance(Duration.ofSeconds(5));
+
+        sut.observe(new CabinReading(new BigDecimal("60.2"), clock.instant())).as(StepVerifier::create).verifyComplete();
+
+        verify(client).send(new LightCommand(CABIN, LightColor.of(0, 255, 0, 1), 20, Reason.BAND));
+        verify(client).send(new LightCommand(VESTIBULE, LightColor.of(0, 255, 0, 100), 20, Reason.BAND));
+        assertThat(sut.known().band()).isEqualTo(20);
+    }
+
+    @Test
+    void should_not_make_the_probe_wait_for_light_service() {
+        when(sessions.sessions()).thenReturn(OPEN);
+        when(client.read(any(Long.class))).thenReturn(Mono.never());
+
+        sut(true).observe(new CabinReading(new BigDecimal("60.2"), START.plusSeconds(5)))
+            .as(StepVerifier::create)
+            .verifyComplete();
+    }
+
+    //light-service slow: while a pass for a reading waits in the lane, the readings after it ride with it - one pass
+    //waits at most, and it takes the newest reading
+    @Test
+    void should_let_the_readings_ride_with_the_pass_that_waits() {
+        final Sinks.One<LightReading> slow = Sinks.one();
+        when(sessions.sessions()).thenReturn(OPEN);
+        when(client.read(any(Long.class))).thenReturn(slow.asMono());
+        when(client.send(any())).thenReturn(Mono.empty());
+        final SaunaLights sut = sut(true);
+
+        sut.observe(new CabinReading(new BigDecimal("41.0"), START.plusSeconds(5))).as(StepVerifier::create)
+            .verifyComplete();
+        sut.observe(new CabinReading(new BigDecimal("45.0"), START.plusSeconds(10))).as(StepVerifier::create)
+            .verifyComplete();
+        sut.observe(new CabinReading(new BigDecimal("50.0"), START.plusSeconds(15))).as(StepVerifier::create)
+            .verifyComplete();
+        verify(sessions, times(1)).sessions();
+
+        slow.tryEmitValue(LightReading.unknown());
+
+        verify(sessions, times(2)).sessions();
+        assertThat(sut.known().band()).isEqualTo(10);
+        verify(client).send(new LightCommand(CABIN, LightColor.of(0, 255, 255, 1), 10, Reason.SESSION));
+    }
+
+    //a pass every 5 s with nothing to send reads the lights only every 30 s; a pass that sends reads them first
+    @Test
+    void should_read_the_lights_when_a_command_is_due_or_every_30_s() {
+        when(sessions.sessions()).thenReturn(OPEN);
+        when(client.send(any())).thenReturn(Mono.empty());
+        final SaunaLights sut = sut(true);
+        sut.pass().as(StepVerifier::create).verifyComplete();
+        verify(client, times(1)).read(CABIN);
+
+        for (int pass = 0; pass < 5; pass++) {
+            clock.advance(Duration.ofSeconds(5));
+            sut.pass().as(StepVerifier::create).verifyComplete();
+        }
+        verify(client, times(1)).read(CABIN);
+
+        clock.advance(Duration.ofSeconds(5));
+        sut.pass().as(StepVerifier::create).verifyComplete();
+        verify(client, times(2)).read(CABIN);
+
+        clock.advance(Duration.ofSeconds(5));
+        sut.counted(new CabinReading(new BigDecimal("45.0"), clock.instant()));
+        sut.pass().as(StepVerifier::create).verifyComplete();
+        verify(client, times(3)).read(CABIN);
+    }
+
     private SaunaLights sut(final boolean automatic) {
         final LightsProperties properties = new LightsProperties(CABIN, VESTIBULE, 1, 100, new BigDecimal("40"),
-            new BigDecimal("90"), new BigDecimal("2.5"), Duration.ofMinutes(20), automatic);
-        return new SaunaLights(new LightRules(properties), client, probe, sessions, properties, clock);
+            new BigDecimal("80"), new BigDecimal("1"), new BigDecimal("0.5"), Duration.ofMinutes(20), automatic);
+        final SaunaLights sut = new SaunaLights(new LightRules(properties), client, sessions, properties, clock);
+        sut.counted(new CabinReading(new BigDecimal("12.0"), START));
+        return sut;
     }
 }
