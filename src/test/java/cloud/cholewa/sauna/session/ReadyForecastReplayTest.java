@@ -39,10 +39,14 @@ class ReadyForecastReplayTest {
     void should_forecast_every_recorded_session_within_5_min_in_its_last_10_min() {
         final List<Forecasts> sessions = sessions();
 
+        final List<Made> shown = sessions.stream()
+            .flatMap(session -> session.lastMinutes().stream())
+            .filter(Made::shown)
+            .toList();
+
         assertThat(sessions).hasSize(6);
-        assertThat(sessions).allSatisfy(session -> assertThat(session.lastMinutes())
-            .filteredOn(Made::shown)
-            .allSatisfy(made -> assertThat(Math.abs(made.errorSeconds())).isLessThanOrEqualTo(MOST_OFF_SECONDS)));
+        assertThat(shown).isNotEmpty()
+            .allSatisfy(made -> assertThat(Math.abs(made.errorSeconds())).isLessThanOrEqualTo(MOST_OFF_SECONDS));
     }
 
     //the table of the README: the error at 10 and 5 min before ready (- early, + late, "none" while not said), the share
