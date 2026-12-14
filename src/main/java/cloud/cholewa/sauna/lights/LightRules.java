@@ -32,7 +32,9 @@ import java.util.Optional;
  *     <li>A light read off with a change after its last colour by somebody else than this service - a person, the
  *     dashboard, or the auto_off after light-service was away - is left off until the next opening of the door, or until
  *     somebody switches it on again. It never ends the session (owner, 2026-12-14).</li>
- *     <li>The end of the session, whatever ended it, switches both lights off at once.</li>
+ *     <li>The end of the session switches both lights off at once - but an end by the door (HAS-605) sends nothing: it
+ *     cannot tell an empty sauna from people sitting quietly, so the auto_off of the controllers ends the lights within
+ *     30 min, and an opening of the door lights them again (owner, 2026-12-14).</li>
  *     <li>The entrance door opened: every light not known to be on gets the colour of the band - white before the first
  *     reading - session or not; outside a session the auto_off of the controller ends it. A light held off is released.</li>
  * </ul>
@@ -107,10 +109,7 @@ public class LightRules {
             return LightDecision.none(memory);
         }
         if (now.session() == null) {
-            return memory.episode() != null
-                ? new LightDecision(List.of(LightCommand.off(properties.cabin()), LightCommand.off(properties.vestibule())),
-                    memory.idle())
-                : LightDecision.none(memory);
+            return ended(memory, now);
         }
         final LightMemory followed = now.session().startedAt().equals(memory.episode())
             ? memory
@@ -129,6 +128,19 @@ public class LightRules {
             }
         }
         return new LightDecision(commands, next);
+    }
+
+    //the session followed ended: both lights off, but after an end by the door nothing is sent - the door rule cannot
+    //tell an empty sauna from people sitting quietly, and the auto_off of the controllers ends the lights within 30 min
+    private LightDecision ended(final LightMemory memory, final LightSituation now) {
+        if (memory.episode() == null) {
+            return LightDecision.none(memory);
+        }
+        if (now.endedByTheDoor(memory.episode())) {
+            return new LightDecision(List.of(), memory.idle());
+        }
+        return new LightDecision(List.of(LightCommand.off(properties.cabin()), LightCommand.off(properties.vestibule())),
+            memory.idle());
     }
 
     //the door opened: every light not known on lit in the colour of the band, the lights held off released

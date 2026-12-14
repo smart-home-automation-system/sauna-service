@@ -4,6 +4,7 @@ import cloud.cholewa.sauna.config.LightsProperties;
 import cloud.cholewa.sauna.lights.LightCommand.Reason;
 import cloud.cholewa.sauna.lights.LightMemory.Sent;
 import cloud.cholewa.sauna.probe.CabinReading;
+import cloud.cholewa.sauna.session.EndedBy;
 import cloud.cholewa.sauna.session.SaunaSession;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -248,6 +249,47 @@ class LightRulesTest {
         assertThat(decision.next().episode()).isNull();
         assertThat(decision.next().held()).isEmpty();
         assertThat(rules.pass(decision.next(), idle(START.plusSeconds(90))).commands()).isEmpty();
+    }
+
+    //the door rule cannot tell an empty sauna from people sitting quietly: nothing is switched off, the auto_off of the
+    //controllers ends the lights (owner, 2026-12-14)
+    @Test
+    void should_switch_nothing_off_at_an_end_by_the_door() {
+        final LightMemory memory = sent(known(30), 30, START);
+        final SaunaSession ended = endedBy(EndedBy.DOOR);
+
+        final LightDecision decision = rules.pass(memory,
+            new LightSituation(true, null, ended, Map.of(), START.plus(Duration.ofHours(2))));
+
+        assertThat(decision.commands()).isEmpty();
+        assertThat(decision.next().episode()).isNull();
+    }
+
+    @Test
+    void should_switch_both_off_at_an_end_by_hand() {
+        final LightMemory memory = sent(known(30), 30, START);
+
+        final LightDecision decision = rules.pass(memory,
+            new LightSituation(true, null, endedBy(EndedBy.DASHBOARD), Map.of(), START.plus(Duration.ofHours(2))));
+
+        assertThat(decision.commands()).containsExactly(LightCommand.off(CABIN), LightCommand.off(VESTIBULE));
+    }
+
+    //the session ended by the door reopened by a rise: the same start, followed and lit again
+    @Test
+    void should_light_a_session_reopened_after_an_end_by_the_door() {
+        LightMemory memory = rules.pass(sent(known(30), 30, START),
+            new LightSituation(true, null, endedBy(EndedBy.DOOR), Map.of(), START.plus(Duration.ofHours(2)))).next();
+
+        final LightDecision decision = rules.pass(memory, open(START.plus(Duration.ofMinutes(130))));
+
+        assertThat(decision.commands()).extracting(LightCommand::reason).containsExactly(Reason.SESSION, Reason.SESSION);
+    }
+
+    private static SaunaSession endedBy(final EndedBy endedBy) {
+        final Instant end = START.plus(Duration.ofHours(2));
+        return new SaunaSession(1L, START, new BigDecimal("4.0"), START.plusSeconds(1800), new BigDecimal("95.0"),
+            START.plusSeconds(3600), end, endedBy);
     }
 
     //a new session after an end starts with nothing sent and nothing held

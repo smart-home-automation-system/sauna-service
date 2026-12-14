@@ -236,7 +236,10 @@ review - the owner had Claude scaffold the service (HAS-591) and reviews it in I
   or the auto_off after light-service was away 10 min - is held off until the next opening of the door, or until it is
   read on again (somebody switched it on - then it is followed again); it never ends the session (owner, 2026-12-14 -
   the end rule (b) of HAS-593, `ended_by` `lights`, is not built; the value stays in `EndedBy`).
-  The end of a session (whatever ended it) sends one off to both, never repeated. **The door**: an open
+  The end of a session sends one off to both, never repeated - **but not an end by the door** (owner, 2026-12-14): rule
+  (c) cannot tell an empty sauna from people sitting quietly, so nothing is sent and the auto_off ends the lights; the
+  lights read how it ended from `KnownSessions.ended` (the reopenable session of `Tracking`, set at every end but by
+  cooling and kept until a reading below `rearm-below` - the pass of the lights right after the ending reading sees it). **The door**: an open
   report of `DoorSensor` calls `SaunaLights.doorOpened()`, which completes at once and runs on its own (the call of the
   sensor never waits for light-service): the held lights released, every light not known on lit in the colour of the
   band (white before the first reading), session or not - outside a session nothing is re-sent and the auto_off ends

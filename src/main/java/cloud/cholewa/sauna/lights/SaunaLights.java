@@ -187,7 +187,7 @@ public class SaunaLights {
     //the sessions read once: two reads could straddle a failed write of the tracker and switch the lights off mid-session
     private LightSituation situation(final Map<Long, LightReading> lights) {
         final KnownSessions known = sessions.sessions();
-        return new LightSituation(known.known(), known.open(), lights, clock.instant());
+        return new LightSituation(known.known(), known.open(), known.ended(), lights, clock.instant());
     }
 
     private Mono<Void> acted(final LightDecision decision) {

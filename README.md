@@ -125,7 +125,9 @@ and colours the two lights of the sauna by the cabin (HAS-606, the look agreed w
   between two colours (their own setting, 2026-12-14).
 - While a session lasts both lights are kept on - white from its start, then the hue - and the colour is sent again
   every 20 min, before the 30 min auto_off of the controllers runs out; the auto_off stays the safety. The end of a
-  session, whatever ended it, switches both lights off at once.
+  session switches both lights off at once - except an end by the entrance door (45 min without it after ready): that
+  rule cannot tell an empty sauna from people sitting quietly, so nothing is switched off, the auto_off ends the lights
+  within 30 min, and an opening of the door lights them again.
 - The entrance door opened while a light is not on lights it - white below 40 C, the hue from it - at any time of day,
   session or not; outside a session the auto_off ends it.
 - A light switched off by hand during a session (the dashboard, the Shelly app) never ends the session: it is left off
