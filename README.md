@@ -85,6 +85,27 @@ and hears the entrance door of the sauna building (HAS-605):
   was never heard (a flat battery) is left to the cooling.
 - No silence of the sensor is alerted: it speaks only on a move.
 
+and says when a heating session will be ready (HAS-602):
+
+- The rise of the cabin over the last 5 min is carried on in a straight line to 65 C - only while the session heats,
+  the cabin is at 20 C or more and it rose steadily (no reading lower than the one before it) by 1 C a minute or more,
+  and while the reading is not stale. Otherwise `readyForecastAt` is left out: a slow fire, a plateau or a door
+  opened gives no forecast rather than a wrong one.
+- The rise slows as the cabin warms, so the line is a little early. Checked against every reading of the six sessions
+  recorded so far (outside -7 to +3 C), the error of the forecast before the real time of ready (- early):
+
+  | Session | 10 min before | 5 min before | Worst in the last 10 min | Readings of the last 10 min with a forecast |
+  |---|---|---|---|---|
+  | 28.11 | none | none | - | 0 of 10 (crept to ready on a plateau) |
+  | 29.11 | none | -3.2 min | 3.9 min | 8 of 11 (door dips) |
+  | 7.12 | -1.1 min | -1.1 min | 1.4 min | 11 of 11 |
+  | 10.12 | -3.9 min | -2.0 min | 3.8 min | 21 of 21 |
+  | 11.12 | -1.4 min | -1.4 min | 2.2 min | 22 of 22 |
+  | 13.12 | -2.3 min | -1.5 min | 2.2 min | 21 of 21 |
+
+  Below 20 C the line was 5 to 35 min late (the fire still speeding up), hence the bound. No session in a hard frost
+  was recorded yet; a slower rise there gives a later forecast, or none below 1 C a minute.
+
 - Its own database `home-automation-sauna` (pool 2), migrated by Flyway - V1 an empty baseline, V2 the table
   `cabin_temperature`, V3 the table `sauna_session`, V4 what the household was told of each session, V5 the table `sauna_preheat`,
   V6 the switch of its automation, V7 the table `sauna_door_event`.
@@ -102,7 +123,7 @@ Base path `/home/sauna`. The date-times are wall-clock time of the house.
 
 | Method | Path | Description |
 |---|---|---|
-| GET | `/home/sauna` | The cabin now: `temperature` (C) and `measuredAt` of the last reading - left out while there is none - and `stale` (no reading for 3 min, or none at all); `session` while one is open - `state` (`heating` / `ready`), `startedAt`, `readyAt`, `peak`; `preheat`, always there - `reachable` (the plug answered within 2 min), `on` and `power` (W) left out while it is not reachable, `safetyOffAt` while a timer of the plug runs, and of the open preheat `since`, `reason` (`manual` / `session`) and `endsAt` (a preheat by hand with no session); `preheat.automation` - `enabled` (its switch, left out until read) and `automatic` (false while it only decides and logs); `door` - `state` (`open` / `closed`) and `changedAt` of the last report of the entrance door, left out until its first report. |
+| GET | `/home/sauna` | The cabin now: `temperature` (C) and `measuredAt` of the last reading - left out while there is none - and `stale` (no reading for 3 min, or none at all); `session` while one is open - `state` (`heating` / `ready`), `startedAt`, `readyAt`, `peak`, `readyForecastAt` (heating only, while the rise is steady - see above; left out otherwise); `preheat`, always there - `reachable` (the plug answered within 2 min), `on` and `power` (W) left out while it is not reachable, `safetyOffAt` while a timer of the plug runs, and of the open preheat `since`, `reason` (`manual` / `session`) and `endsAt` (a preheat by hand with no session); `preheat.automation` - `enabled` (its switch, left out until read) and `automatic` (false while it only decides and logs); `door` - `state` (`open` / `closed`) and `changedAt` of the last report of the entrance door, left out until its first report. |
 | GET | `/home/sauna/temperature/history?from=&to=` | The cabin temperature over `[from, to)` (`yyyy-MM-ddTHH:mm:ss`, at most 31 days) in buckets of `bucketSeconds` - 60 up to 12 h, 300 up to 2 days, 1800 up to 8 days, 7200 beyond: `points` of `at`, `avg`, `min`, `max`, one per bucket holding a stored reading. 400 `INVALID_RANGE` for a range it does not answer. |
 | POST | `/home/sauna/session/end?source=dashboard&member=` | Ends the open session now, for a named member of the household: 202; 409 `NO_SESSION` without an open session, 400 `UNKNOWN_MEMBER`, 503 `REGISTRY_UNAVAILABLE` when the profiles cannot be read. |
 | POST | `/home/sauna/preheat?state=on\|off&source=dashboard&member=` | Switches the preheat plug on (with its safety timer of 2 h 15 min) or off, sent once, for a named member of the household: 202 once the plug took it and the preheat is stored; 400 `INVALID_STATE`, 400 `UNKNOWN_MEMBER`, 503 `REGISTRY_UNAVAILABLE`, 503 `PREHEAT_UNREACHABLE` when the plug did not take it. |

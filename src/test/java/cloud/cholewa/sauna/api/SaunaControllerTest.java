@@ -87,7 +87,7 @@ class SaunaControllerTest {
     void should_answer_the_open_session() {
         when(saunaService.state()).thenReturn(Mono.just(new SaunaReply(new BigDecimal("41.00"),
             LocalDateTime.of(2026, 12, 9, 20, 0, 15), false, new SaunaReply.Session("heating",
-            LocalDateTime.of(2026, 12, 9, 19, 22, 43), null, new BigDecimal("41.25")), null, null)));
+            LocalDateTime.of(2026, 12, 9, 19, 22, 43), null, new BigDecimal("41.25"), null), null, null)));
 
         webTestClient.get().uri("/")
             .exchange()
@@ -95,6 +95,24 @@ class SaunaControllerTest {
             .expectBody().json("""
                 {"temperature": 41.00, "measuredAt": "2026-12-09T20:00:15", "stale": false,
                  "session": {"state": "heating", "startedAt": "2026-12-09T19:22:43", "peak": 41.25}}
+                """, true);
+    }
+
+    //HAS-602: the forecast of the readiness of a heating session, the field the dashboard reads
+    @Test
+    void should_answer_the_forecast_of_the_readiness() {
+        when(saunaService.state()).thenReturn(Mono.just(new SaunaReply(new BigDecimal("41.00"),
+            LocalDateTime.of(2026, 12, 9, 20, 0, 15), false, new SaunaReply.Session("heating",
+            LocalDateTime.of(2026, 12, 9, 19, 22, 43), null, new BigDecimal("41.25"),
+            LocalDateTime.of(2026, 12, 9, 20, 12, 3)), null, null)));
+
+        webTestClient.get().uri("/")
+            .exchange()
+            .expectStatus().isOk()
+            .expectBody().json("""
+                {"temperature": 41.00, "measuredAt": "2026-12-09T20:00:15", "stale": false,
+                 "session": {"state": "heating", "startedAt": "2026-12-09T19:22:43", "peak": 41.25,
+                             "readyForecastAt": "2026-12-09T20:12:03"}}
                 """, true);
     }
 

@@ -61,9 +61,13 @@ public record SaunaReply(BigDecimal temperature, LocalDateTime measuredAt, boole
      * {@code state} - {@code heating} until the cabin first went above the ready threshold, then {@code ready}.<br>
      * {@code startedAt}, {@code readyAt} - wall-clock time of the house, to the second; {@code readyAt} left out while
      * heating.<br>
-     * {@code peak} - the highest reading of the session so far, in C.
+     * {@code peak} - the highest reading of the session so far, in C.<br>
+     * {@code readyForecastAt} - when the session is expected to be ready (HAS-602), wall-clock time of the house, to the
+     * second: the rise of the last 5 min carried on to the ready threshold. Only while heating, the cabin at 20 C or more
+     * and rising steadily by 1 C a minute or more, and not stale; left out otherwise - never a guess.
      */
     @JsonInclude(JsonInclude.Include.NON_NULL)
-    public record Session(String state, LocalDateTime startedAt, LocalDateTime readyAt, BigDecimal peak) {
+    public record Session(String state, LocalDateTime startedAt, LocalDateTime readyAt, BigDecimal peak,
+                          LocalDateTime readyForecastAt) {
     }
 }

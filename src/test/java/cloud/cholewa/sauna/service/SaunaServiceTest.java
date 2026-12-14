@@ -136,7 +136,32 @@ class SaunaServiceTest {
 
         state().as(StepVerifier::create)
             .expectNext(new SaunaReply(new BigDecimal("41.00"), LocalDateTime.of(2026, 12, 9, 20, 0), false,
-                new SaunaReply.Session("heating", LocalDateTime.of(2026, 12, 9, 19, 40), null, new BigDecimal("41.25")), NO_PLUG, null))
+                new SaunaReply.Session("heating", LocalDateTime.of(2026, 12, 9, 19, 40), null, new BigDecimal("41.25"), null), NO_PLUG, null))
+            .verifyComplete();
+    }
+
+    //HAS-602: the forecast of the readiness from a cabin read lately, to the second; left out from a stale one
+    @Test
+    void should_answer_the_forecast_of_the_readiness_only_from_a_fresh_reading() {
+        final CabinReading reading = new CabinReading(new BigDecimal("41.00"), READ_AT);
+        when(cabinProbe.last()).thenReturn(Optional.of(reading));
+        when(sessionTracker.open()).thenReturn(Optional.of(new SaunaSession(4L, READ_AT.minusSeconds(1200),
+            new BigDecimal("2.31"), null, new BigDecimal("41.00"), READ_AT, null, null)));
+        when(sessionTracker.readyForecast()).thenReturn(Optional.of(READ_AT.plusSeconds(720).plusMillis(400)));
+        final SaunaReply.Session forecast = new SaunaReply.Session("heating", LocalDateTime.of(2026, 12, 9, 19, 40), null,
+            new BigDecimal("41.00"), LocalDateTime.of(2026, 12, 9, 20, 12));
+
+        state().as(StepVerifier::create)
+            .expectNext(new SaunaReply(new BigDecimal("41.00"), LocalDateTime.of(2026, 12, 9, 20, 0), false, forecast,
+                NO_PLUG, null))
+            .verifyComplete();
+
+        clock.advance(SaunaService.STALE_AFTER);
+
+        state().as(StepVerifier::create)
+            .expectNext(new SaunaReply(new BigDecimal("41.00"), LocalDateTime.of(2026, 12, 9, 20, 0), true,
+                new SaunaReply.Session("heating", LocalDateTime.of(2026, 12, 9, 19, 40), null, new BigDecimal("41.00"),
+                    null), NO_PLUG, null))
             .verifyComplete();
     }
 
@@ -149,7 +174,7 @@ class SaunaServiceTest {
 
         state().as(StepVerifier::create)
             .expectNext(new SaunaReply(null, null, true, new SaunaReply.Session("ready",
-                LocalDateTime.of(2026, 12, 9, 19, 40), LocalDateTime.of(2026, 12, 9, 19, 55), new BigDecimal("70.00")), NO_PLUG, null))
+                LocalDateTime.of(2026, 12, 9, 19, 40), LocalDateTime.of(2026, 12, 9, 19, 55), new BigDecimal("70.00"), null), NO_PLUG, null))
             .verifyComplete();
     }
 

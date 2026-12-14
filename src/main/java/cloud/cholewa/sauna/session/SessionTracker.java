@@ -63,6 +63,7 @@ public class SessionTracker {
     static final long PROBE_DEVICE_ID = 138L;
 
     private final SessionRules rules;
+    private final ReadyForecast forecast;
     private final SessionRepository repository;
     private final DoorReportRepository doorRepository;
     private final SessionProperties properties;
@@ -100,6 +101,12 @@ public class SessionTracker {
     //the open session as this pod knows it; empty while idle and before the database was read
     public Optional<SaunaSession> open() {
         return Optional.ofNullable(tracking.get()).map(Tracking::open);
+    }
+
+    //when the open session is expected to be ready (HAS-602), from the readings this pod holds; empty while there is none
+    //to say, and before the database was read
+    public Optional<Instant> readyForecast() {
+        return Optional.ofNullable(tracking.get()).flatMap(forecast::of);
     }
 
     //whether this pod knows its sessions: false before the database was read, and after a write that failed until it is
