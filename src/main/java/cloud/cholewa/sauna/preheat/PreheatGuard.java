@@ -15,15 +15,14 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * on, draws more than {@link #HEATER_ABOVE} and runs no timer while the service holds no preheat was switched on by
  * someone else - the load shedding of energy-service after an outage (a {@code Switch.Set} without a timer), the button
  * of the plug, the Shelly app. It is switched off once and the technical channel is told; an off that fails is told and
- * not repeated - the next episode starts once the plug is seen out of that state. The camera the plug feeds today draws
- * a few watts and is never cut by it.
+ * not repeated - the next episode starts once the plug is seen out of that state. A small draw is never cut by it.
  */
 @Slf4j
 @Component
 @RequiredArgsConstructor
 public class PreheatGuard {
 
-    //the camera draws 3-4 W, the fan heater about 2 kW
+    //the fan heater draws about 1.9 kW; anything at or below this is left on
     static final BigDecimal HEATER_ABOVE = new BigDecimal("100");
     static final Duration PUBLISH_TIMEOUT = Duration.ofSeconds(5);
 

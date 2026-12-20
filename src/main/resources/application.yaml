@@ -99,8 +99,7 @@ sauna:
     # while a session lasts the safety timer of the plug is renewed this often - an on with a fresh timer (HAS-596)
     renew-every: 60m
     # the automation of the preheat (HAS-596): on at the start of a session, off at its end. While false it decides and
-    # logs, and sends nothing - false until the camera is off the plug (the off at the end would cut it); the manifest
-    # sets it
+    # logs, and sends nothing; the manifest sets it (true since HAS-613)
     automatic: ${sauna-preheat-automatic:false}
   # the two lights of the sauna following the cabin (HAS-606, the look agreed with the owner on 2026-12-14), through
   # light-service under the source sauna. A bare number of a duration is minutes

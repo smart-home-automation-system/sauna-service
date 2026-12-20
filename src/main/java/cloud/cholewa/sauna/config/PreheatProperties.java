@@ -26,8 +26,8 @@ import java.time.temporal.ChronoUnit;
  * @param renewEvery     while a session lasts, the safety timer of the plug is renewed this often (HAS-596, 1 h) - an
  *                       on with a fresh timer, so a long evening is not cut; shorter than {@code safetyOff}
  * @param automatic      whether the automation of the preheat (HAS-596) sends its commands; while false it decides and
- *                       logs, and sends nothing - false until the camera is off the plug (the off at the end of a
- *                       session would cut it). From the manifest ({@code sauna-preheat-automatic}), false without it
+ *                       logs, and sends nothing; true in the manifest since HAS-613, once the camera
+ *                       was moved off the plug. From the manifest ({@code sauna-preheat-automatic}), false without it
  */
 @Validated
 @ConfigurationProperties(prefix = "sauna.preheat")
