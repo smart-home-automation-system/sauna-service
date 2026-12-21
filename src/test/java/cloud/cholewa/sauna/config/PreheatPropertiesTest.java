@@ -73,7 +73,8 @@ class PreheatPropertiesTest {
             .withInitializer(new ConfigDataApplicationContextInitializer())
             .withConfiguration(AutoConfigurations.of(RequiredPropertiesAutoConfiguration.class))
             .withPropertyValues("spring.profiles.active=home", "rabbitmq-password=publisherSecret",
-                "database-password=databaseSecret", "sauna-probe-address=192.0.2.42")
+                "database-password=databaseSecret", "sauna-probe-address=192.0.2.42",
+                "sauna-vestibule-gateway-address=192.0.2.44", "sauna-vestibule-sensor=7c:c6:b6:80:0b:b4")
             .run(context -> assertThat(context.getStartupFailure())
                 .hasMessage("A required property has no value: sauna.preheat.address (set sauna-preheat-address)"));
     }

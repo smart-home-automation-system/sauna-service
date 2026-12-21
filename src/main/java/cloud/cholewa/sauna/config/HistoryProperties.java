@@ -11,13 +11,13 @@ import java.time.Duration;
 import java.time.temporal.ChronoUnit;
 
 /**
- * The history of the cabin temperature (HAS-592).
+ * The history of the cabin temperature (HAS-592) and of the vestibule temperature (HAS-603).
  *
- * @param retention how long the rows of cabin_temperature are kept (a year); older ones are deleted every night
- *                  ({@code CabinTemperatureRetention}). A bare number is days: without the unit it would bind as
- *                  milliseconds and the first night would delete the whole history - hence the lower bound of 31 days,
- *                  the longest range the history answers. The upper bound of ten years keeps a value meant in seconds
- *                  from keeping everything forever
+ * @param retention how long the rows of cabin_temperature and vestibule_temperature are kept (a year); older ones
+ *                  are deleted every night ({@code TemperatureRetention}). A bare number is days: without the unit it
+ *                  would bind as milliseconds and the first night would delete the whole history - hence the lower
+ *                  bound of 31 days, the longest range the history answers. The upper bound of ten years keeps a value
+ *                  meant in seconds from keeping everything forever
  */
 @Validated
 @ConfigurationProperties(prefix = "sauna.history")

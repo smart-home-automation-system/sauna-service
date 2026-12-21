@@ -2,7 +2,8 @@ package cloud.cholewa.sauna.probe;
 
 import cloud.cholewa.commons.scheduling.ScheduledPass;
 import cloud.cholewa.sauna.config.ProbeProperties;
-import cloud.cholewa.sauna.history.CabinTemperatureRecorder;
+import cloud.cholewa.sauna.history.TemperatureRecorder;
+import cloud.cholewa.sauna.history.TemperatureSeries;
 import cloud.cholewa.sauna.lights.SaunaLights;
 import cloud.cholewa.sauna.session.SessionTracker;
 import cloud.cholewa.shelly.http.ShellyGen1Client;
@@ -50,7 +51,7 @@ public class CabinProbe {
 
     private final ShellyGen1Client shellyGen1Client;
     private final ProbeProperties properties;
-    private final CabinTemperatureRecorder recorder;
+    private final TemperatureRecorder recorder;
     private final SessionTracker sessions;
     private final ProbeSilenceMonitor monitor;
     private final SaunaLights lights;
@@ -107,7 +108,9 @@ public class CabinProbe {
 
     private Mono<Void> handed(final CabinReading reading) {
         handedAt.set(reading.at());
-        return Mono.when(recorder.store(reading), sessions.observe(reading));
+        return Mono.when(
+            recorder.store(TemperatureSeries.CABIN, reading.celsius(), reading.at()),
+            sessions.observe(reading));
     }
 
     private Mono<Void> failed(final Throwable failure) {

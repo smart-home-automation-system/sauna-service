@@ -6,6 +6,7 @@ import cloud.cholewa.sauna.api.model.TemperatureHistoryReply.Point;
 import cloud.cholewa.sauna.config.ExceptionHandlerConfig;
 import cloud.cholewa.sauna.error.InvalidRangeException;
 import cloud.cholewa.sauna.history.TemperatureHistoryService;
+import cloud.cholewa.sauna.history.TemperatureSeries;
 import cloud.cholewa.sauna.service.SaunaService;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -21,6 +22,7 @@ import java.time.LocalDateTime;
 import java.util.List;
 
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -45,7 +47,8 @@ class SaunaControllerTest {
     @Test
     void should_answer_the_temperature_of_the_cabin() {
         when(saunaService.state()).thenReturn(Mono.just(
-            new SaunaReply(new BigDecimal("64.13"), LocalDateTime.of(2026, 12, 9, 20, 0, 15), false, null, null, null)));
+            new SaunaReply(new BigDecimal("64.13"), LocalDateTime.of(2026, 12, 9, 20, 0, 15), false, null, null, null,
+                null)));
 
         webTestClient.get().uri("/")
             .exchange()
@@ -58,7 +61,7 @@ class SaunaControllerTest {
     //a value not known is left out, never sent as a default
     @Test
     void should_leave_out_what_is_not_known() {
-        when(saunaService.state()).thenReturn(Mono.just(new SaunaReply(null, null, true, null, null, null)));
+        when(saunaService.state()).thenReturn(Mono.just(new SaunaReply(null, null, true, null, null, null, null)));
 
         webTestClient.get().uri("/")
             .exchange()
@@ -72,7 +75,7 @@ class SaunaControllerTest {
     @Test
     void should_answer_the_door() {
         when(saunaService.state()).thenReturn(Mono.just(new SaunaReply(null, null, true, null, null,
-            new SaunaReply.Door("closed", LocalDateTime.of(2026, 12, 7, 21, 18, 8)))));
+            new SaunaReply.Door("closed", LocalDateTime.of(2026, 12, 7, 21, 18, 8)), null)));
 
         webTestClient.get().uri("/")
             .exchange()
@@ -87,7 +90,7 @@ class SaunaControllerTest {
     void should_answer_the_open_session() {
         when(saunaService.state()).thenReturn(Mono.just(new SaunaReply(new BigDecimal("41.00"),
             LocalDateTime.of(2026, 12, 9, 20, 0, 15), false, new SaunaReply.Session("heating",
-            LocalDateTime.of(2026, 12, 9, 19, 22, 43), null, new BigDecimal("41.25"), null), null, null)));
+            LocalDateTime.of(2026, 12, 9, 19, 22, 43), null, new BigDecimal("41.25"), null), null, null, null)));
 
         webTestClient.get().uri("/")
             .exchange()
@@ -104,7 +107,7 @@ class SaunaControllerTest {
         when(saunaService.state()).thenReturn(Mono.just(new SaunaReply(new BigDecimal("41.00"),
             LocalDateTime.of(2026, 12, 9, 20, 0, 15), false, new SaunaReply.Session("heating",
             LocalDateTime.of(2026, 12, 9, 19, 22, 43), null, new BigDecimal("41.25"),
-            LocalDateTime.of(2026, 12, 9, 20, 12, 3)), null, null)));
+            LocalDateTime.of(2026, 12, 9, 20, 12, 3)), null, null, null)));
 
         webTestClient.get().uri("/")
             .exchange()
@@ -121,7 +124,7 @@ class SaunaControllerTest {
     void should_answer_the_preheat_plug() {
         when(saunaService.state()).thenReturn(Mono.just(new SaunaReply(null, null, true, null,
             new SaunaReply.Preheat(true, true, new BigDecimal("1845.2"), LocalDateTime.of(2026, 12, 9, 22, 5),
-                LocalDateTime.of(2026, 12, 9, 19, 50), "manual", LocalDateTime.of(2026, 12, 9, 21, 50), new SaunaReply.Automation(true, false)), null)));
+                LocalDateTime.of(2026, 12, 9, 19, 50), "manual", LocalDateTime.of(2026, 12, 9, 21, 50), new SaunaReply.Automation(true, false)), null, null)));
 
         webTestClient.get().uri("/")
             .exchange()
@@ -137,7 +140,7 @@ class SaunaControllerTest {
     @Test
     void should_answer_a_plug_that_does_not_answer_as_not_reachable_only() {
         when(saunaService.state()).thenReturn(Mono.just(new SaunaReply(null, null, true, null,
-            new SaunaReply.Preheat(false, null, null, null, null, null, null, new SaunaReply.Automation(null, false)), null)));
+            new SaunaReply.Preheat(false, null, null, null, null, null, null, new SaunaReply.Automation(null, false)), null, null)));
 
         webTestClient.get().uri("/")
             .exchange()
@@ -149,8 +152,8 @@ class SaunaControllerTest {
 
     @Test
     void should_answer_the_history_of_a_range() {
-        when(historyService.history(EVENING, EVENING.plusHours(6))).thenReturn(Mono.just(new TemperatureHistoryReply(
-            EVENING, EVENING.plusHours(6), 60, List.of(
+        when(historyService.history(TemperatureSeries.CABIN, EVENING, EVENING.plusHours(6)))
+            .thenReturn(Mono.just(new TemperatureHistoryReply(EVENING, EVENING.plusHours(6), 60, List.of(
                 new Point(EVENING, new BigDecimal("61.58"), new BigDecimal("61.00"), new BigDecimal("62.25"))))));
 
         webTestClient.get().uri("/temperature/history?from=2026-12-09T18:00:00&to=2026-12-10T00:00:00")
@@ -165,7 +168,7 @@ class SaunaControllerTest {
     //the code is the wire contract the dashboard words; the reason travels as details
     @Test
     void should_answer_400_with_the_code_for_a_refused_range() {
-        when(historyService.history(any(), any()))
+        when(historyService.history(eq(TemperatureSeries.CABIN), any(), any()))
             .thenReturn(Mono.error(new InvalidRangeException("from must be before to")));
 
         webTestClient.get().uri("/temperature/history?from=2026-12-09T18:00:00&to=2026-12-09T18:00:00")
@@ -188,11 +191,54 @@ class SaunaControllerTest {
 
     @Test
     void should_pass_the_range_as_it_was_asked() {
-        when(historyService.history(any(), any())).thenReturn(Mono.empty());
+        when(historyService.history(eq(TemperatureSeries.CABIN), any(), any())).thenReturn(Mono.empty());
 
         webTestClient.get().uri("/temperature/history?from=2026-12-09T18:00:00&to=2026-12-09T23:30:00")
             .exchange();
 
-        verify(historyService).history(EVENING, LocalDateTime.of(2026, 12, 9, 23, 30));
+        verify(historyService).history(TemperatureSeries.CABIN, EVENING, LocalDateTime.of(2026, 12, 9, 23, 30));
+    }
+
+    //the vestibule (HAS-603) with its reading, its time and whether it is stale
+    @Test
+    void should_answer_the_temperature_of_the_vestibule() {
+        when(saunaService.state()).thenReturn(Mono.just(new SaunaReply(null, null, true, null, null, null,
+            new SaunaReply.Vestibule(new BigDecimal("9.90"), LocalDateTime.of(2026, 12, 21, 9, 20, 31), false))));
+
+        webTestClient.get().uri("/")
+            .exchange()
+            .expectStatus().isOk()
+            .expectBody().json("""
+                {"stale": true,
+                 "vestibule": {"temperature": 9.90, "measuredAt": "2026-12-21T09:20:31", "stale": false}}
+                """, true);
+    }
+
+    //the history of the vestibule (HAS-603): the shape and the rules of the cabin, its own series
+    @Test
+    void should_answer_the_history_of_the_vestibule() {
+        when(historyService.history(TemperatureSeries.VESTIBULE, EVENING, EVENING.plusHours(6)))
+            .thenReturn(Mono.just(new TemperatureHistoryReply(EVENING, EVENING.plusHours(6), 60, List.of(
+                new Point(EVENING, new BigDecimal("9.95"), new BigDecimal("9.90"), new BigDecimal("10.00"))))));
+
+        webTestClient.get().uri("/vestibule/temperature/history?from=2026-12-09T18:00:00&to=2026-12-10T00:00:00")
+            .exchange()
+            .expectStatus().isOk()
+            .expectBody().json("""
+                {"from": "2026-12-09T18:00:00", "to": "2026-12-10T00:00:00", "bucketSeconds": 60,
+                 "points": [{"at": "2026-12-09T18:00:00", "avg": 9.95, "min": 9.90, "max": 10.00}]}
+                """, true);
+    }
+
+    @Test
+    void should_answer_400_with_the_code_for_a_refused_range_of_the_vestibule() {
+        when(historyService.history(eq(TemperatureSeries.VESTIBULE), any(), any()))
+            .thenReturn(Mono.error(new InvalidRangeException("from must be before to")));
+
+        webTestClient.get().uri("/vestibule/temperature/history?from=2026-12-09T18:00:00&to=2026-12-09T18:00:00")
+            .exchange()
+            .expectStatus().isBadRequest()
+            .expectBody()
+            .jsonPath("$.errors[0].code").isEqualTo("INVALID_RANGE");
     }
 }

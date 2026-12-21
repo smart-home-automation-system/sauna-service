@@ -30,7 +30,8 @@ The wood-fired sauna of the house, part of the
 [smart-home-automation-system](https://github.com/smart-home-automation-system) (epic HAS-588). The service will read
 the cabin probe and keep its history, detect the sessions from the cabin temperature, tell the household when the sauna
 was lit, when it is ready and when its heating stalls, switch the preheat of the vestibule with the session and colour
-the lights of the sauna by the cabin temperature. The sauna left `heating-service` with HAS-601.
+the lights of the sauna by the cabin temperature, and show the temperature of the vestibule. The sauna left
+`heating-service` with HAS-601.
 
 Today it reads the cabin probe and keeps its history (HAS-592):
 
@@ -136,9 +137,17 @@ and colours the two lights of the sauna by the cabin (HAS-606, the look agreed w
   `light-service` refused is sent again with the next reading. The Shelly cloud scenes that did this before are switched off, not
   removed. `sauna.lights.automatic` (the manifest) false makes the service only decide and log.
 
+And it reads the thermometer of the vestibule (HAS-603):
+
+- A BLU H&T in the vestibule of the sauna building, heard by a BTHome gateway (SANCTUM BOOK); every minute the service
+  reads the components of that gateway and takes the temperature object of the address of the sensor, with the time the
+  gateway heard it. A failed read keeps the last reading. The history follows the rules of the cabin (a change of 0.2 C
+  or every 10 min, a year kept) in a table of its own. Information only: the preheat does not use it - the fan heater has
+  its own thermostat.
+
 - Its own database `home-automation-sauna` (pool 2), migrated by Flyway - V1 an empty baseline, V2 the table
   `cabin_temperature`, V3 the table `sauna_session`, V4 what the household was told of each session, V5 the table `sauna_preheat`,
-  V6 the switch of its automation, V7 the table `sauna_door_event`.
+  V6 the switch of its automation, V7 the table `sauna_door_event`, V8 the table `vestibule_temperature`.
 - One broker connection, to the virtual host `/notification`, for the `NotificationPublisher` of `cholewa-commons` (the
   technical channel and the household events); nothing is consumed - the devices are read over HTTP.
 - Calls `database-service` for the household profiles (the end of a session and the preheat by hand), and
@@ -155,8 +164,9 @@ Base path `/home/sauna`. The date-times are wall-clock time of the house.
 
 | Method | Path | Description |
 |---|---|---|
-| GET | `/home/sauna` | The cabin now: `temperature` (C) and `measuredAt` of the last reading - left out while there is none - and `stale` (no reading for 3 min, or none at all); `session` while one is open - `state` (`heating` / `ready`), `startedAt`, `readyAt`, `peak`, `readyForecastAt` (heating only, while the rise is steady - see above; left out otherwise); `preheat`, always there - `reachable` (the plug answered within 2 min), `on` and `power` (W) left out while it is not reachable, `safetyOffAt` while a timer of the plug runs, and of the open preheat `since`, `reason` (`manual` / `session`) and `endsAt` (a preheat by hand with no session); `preheat.automation` - `enabled` (its switch, left out until read) and `automatic` (false while it only decides and logs); `door` - `state` (`open` / `closed`) and `changedAt` of the last report of the entrance door, left out until its first report. |
+| GET | `/home/sauna` | The cabin now: `temperature` (C) and `measuredAt` of the last reading - left out while there is none - and `stale` (no reading for 3 min, or none at all); `session` while one is open - `state` (`heating` / `ready`), `startedAt`, `readyAt`, `peak`, `readyForecastAt` (heating only, while the rise is steady - see above; left out otherwise); `preheat`, always there - `reachable` (the plug answered within 2 min), `on` and `power` (W) left out while it is not reachable, `safetyOffAt` while a timer of the plug runs, and of the open preheat `since`, `reason` (`manual` / `session`) and `endsAt` (a preheat by hand with no session); `preheat.automation` - `enabled` (its switch, left out until read) and `automatic` (false while it only decides and logs); `door` - `state` (`open` / `closed`) and `changedAt` of the last report of the entrance door, left out until its first report; `vestibule` - `temperature` (C), `measuredAt` (when its gateway heard the sensor) and `stale` (nothing heard for 5 min) of the thermometer of the vestibule, left out until the first read. |
 | GET | `/home/sauna/temperature/history?from=&to=` | The cabin temperature over `[from, to)` (`yyyy-MM-ddTHH:mm:ss`, at most 31 days) in buckets of `bucketSeconds` - 60 up to 12 h, 300 up to 2 days, 1800 up to 8 days, 7200 beyond: `points` of `at`, `avg`, `min`, `max`, one per bucket holding a stored reading. 400 `INVALID_RANGE` for a range it does not answer. |
+| GET | `/home/sauna/vestibule/temperature/history?from=&to=` | The vestibule temperature, in the shape and by the rules of the history of the cabin. 400 `INVALID_RANGE`. |
 | POST | `/home/sauna/session/end?source=dashboard&member=` | Ends the open session now, for a named member of the household: 202; 409 `NO_SESSION` without an open session, 400 `UNKNOWN_MEMBER`, 503 `REGISTRY_UNAVAILABLE` when the profiles cannot be read. |
 | POST | `/home/sauna/preheat?state=on\|off&source=dashboard&member=` | Switches the preheat plug on (with its safety timer of 2 h 15 min) or off, sent once, for a named member of the household: 202 once the plug took it and the preheat is stored; 400 `INVALID_STATE`, 400 `UNKNOWN_MEMBER`, 503 `REGISTRY_UNAVAILABLE`, 503 `PREHEAT_UNREACHABLE` when the plug did not take it. |
 | PUT | `/home/sauna/preheat/automation` | The switch of the automation of the preheat, body `{"enabled": true\|false}`: 200 with `enabled` and `automatic` as stored; 400 `INVALID_AUTOMATION` without the value. |
@@ -171,7 +181,8 @@ mvn spring-boot:run -Dspring-boot.run.profiles=home,local
 ```
 
 The application listens on `6019`, Actuator on `8019` (in the cluster `6200` / `8200`). The start is refused without
-`database-password`, `sauna-probe-address` (the host of the cabin probe) or `sauna-preheat-address` (the host of the preheat plug) - a local run reads the real devices (`sauna-preheat-automatic`, false without it, lets the automation send its commands;
+`database-password`, `sauna-probe-address` (the host of the cabin probe) `sauna-preheat-address` (the host of the preheat plug), `sauna-vestibule-gateway-address` (the host of the BTHome gateway
+of the vestibule thermometer) or `sauna-vestibule-sensor` (its Bluetooth address) - a local run reads the real devices (`sauna-preheat-automatic`, false without it, lets the automation send its commands;
 `sauna-lights-automatic`, false without it, lets the lights send theirs through `light-service` on `localhost:6012`); the other connection settings are `database-host`, `database-port`, `database-name`,
 `database-user` and, optionally, `flyway-url`. A local run takes `rabbitmq-password` only to publish a notification,
 and publishes into the `dev` queues.

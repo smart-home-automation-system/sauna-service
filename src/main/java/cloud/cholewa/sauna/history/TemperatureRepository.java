@@ -12,9 +12,10 @@ import java.math.BigDecimal;
 import java.time.LocalDateTime;
 
 /**
- * The table cabin_temperature (HAS-592, V2). One statement a call, so a call holds one connection of the pool of 2 for
- * one round trip. PostgreSQL only - {@code CabinTemperatureRepositoryTest} runs it in Docker on the table the migration
- * creates.
+ * The tables of the temperatures (HAS-592 V2 {@code cabin_temperature}, HAS-603 V8 {@code vestibule_temperature}) - one
+ * shape, the statements of each in {@link TemperatureSeries}. One statement a call, so a call holds one connection of
+ * the pool of 2 for one round trip. PostgreSQL only - {@code TemperatureRepositoryTest} runs it in Docker on the tables
+ * the migrations create.
  * <p>
  * The history is the query of the history of weather-service: measured_at is the wall-clock time of the house without
  * a zone, and the epoch of such a value counts from its own midnight, so a bucket that divides a day starts on the clock
@@ -23,58 +24,36 @@ import java.time.LocalDateTime;
  */
 @Repository
 @RequiredArgsConstructor
-public class CabinTemperatureRepository {
-
-    private static final String INSERT = """
-        INSERT INTO cabin_temperature (celsius, measured_at)
-        VALUES (:celsius, :measuredAt)
-        """;
-
-    private static final String DELETE_OLDER_THAN = """
-        DELETE FROM cabin_temperature
-        WHERE measured_at < :before
-        """;
-
-    private static final String HISTORY = """
-        SELECT TIMESTAMP 'epoch'
-                   + floor(extract(epoch FROM measured_at) / :bucketSeconds) * :bucketSeconds * INTERVAL '1 second' AS at,
-               round(avg(celsius), 2) AS avg,
-               min(celsius) AS min,
-               max(celsius) AS max
-        FROM cabin_temperature
-        WHERE measured_at >= :from
-          AND measured_at < :to
-        GROUP BY at
-        ORDER BY at
-        """;
+public class TemperatureRepository {
 
     private final DatabaseClient databaseClient;
 
-    public Mono<Void> insert(final BigDecimal celsius, final LocalDateTime measuredAt) {
-        return databaseClient.sql(INSERT)
+    public Mono<Void> insert(final TemperatureSeries series, final BigDecimal celsius, final LocalDateTime measuredAt) {
+        return databaseClient.sql(series.insert())
             .bind("celsius", celsius)
             .bind("measuredAt", measuredAt)
             .fetch().rowsUpdated().then();
     }
 
     //the number of rows deleted
-    public Mono<Long> deleteOlderThan(final LocalDateTime before) {
-        return databaseClient.sql(DELETE_OLDER_THAN)
+    public Mono<Long> deleteOlderThan(final TemperatureSeries series, final LocalDateTime before) {
+        return databaseClient.sql(series.deleteOlderThan())
             .bind("before", before)
             .fetch().rowsUpdated();
     }
 
     //the buckets of [from, to) that hold a stored reading, the oldest first
     public Flux<TemperatureHistoryReply.Point> history(
+        final TemperatureSeries series,
         final LocalDateTime from,
         final LocalDateTime to,
         final long bucketSeconds
     ) {
-        return databaseClient.sql(HISTORY)
+        return databaseClient.sql(series.history())
             .bind("bucketSeconds", bucketSeconds)
             .bind("from", from)
             .bind("to", to)
-            .map(CabinTemperatureRepository::point)
+            .map(TemperatureRepository::point)
             .all();
     }
 

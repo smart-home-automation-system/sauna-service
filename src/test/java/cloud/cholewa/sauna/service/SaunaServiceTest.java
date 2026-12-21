@@ -15,6 +15,8 @@ import cloud.cholewa.sauna.probe.CabinProbe;
 import cloud.cholewa.sauna.probe.CabinReading;
 import cloud.cholewa.sauna.session.SaunaSession;
 import cloud.cholewa.sauna.session.SessionTracker;
+import cloud.cholewa.sauna.vestibule.VestibuleReading;
+import cloud.cholewa.sauna.vestibule.VestibuleThermometer;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -33,7 +35,7 @@ import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.when;
 
 //What GET /home/sauna answers (HAS-592): the last reading, stale after 3 min, nothing made up while there is none;
-//the open session (HAS-593); the preheat plug (HAS-595); the entrance door (HAS-605)
+//the open session (HAS-593); the preheat plug (HAS-595); the entrance door (HAS-605); the vestibule (HAS-603)
 @ExtendWith(MockitoExtension.class)
 class SaunaServiceTest {
 
@@ -59,6 +61,8 @@ class SaunaServiceTest {
     private AutomationSwitch automationSwitch;
     @Mock
     private DoorSensor doorSensor;
+    @Mock
+    private VestibuleThermometer vestibuleThermometer;
 
     @BeforeEach
     void setUp() {
@@ -72,7 +76,7 @@ class SaunaServiceTest {
 
         state().as(StepVerifier::create)
             .expectNext(new SaunaReply(null, null, true, null, NO_PLUG,
-                new SaunaReply.Door("open", LocalDateTime.of(2026, 12, 9, 20, 0, 1))))
+                new SaunaReply.Door("open", LocalDateTime.of(2026, 12, 9, 20, 0, 1)), null))
             .verifyComplete();
     }
 
@@ -82,7 +86,7 @@ class SaunaServiceTest {
         clock.advance(Duration.ofMinutes(2).plusSeconds(59));
 
         state().as(StepVerifier::create)
-            .expectNext(new SaunaReply(new BigDecimal("64.13"), LocalDateTime.of(2026, 12, 9, 20, 0), false, null, NO_PLUG, null))
+            .expectNext(new SaunaReply(new BigDecimal("64.13"), LocalDateTime.of(2026, 12, 9, 20, 0), false, null, NO_PLUG, null, null))
             .verifyComplete();
     }
 
@@ -92,7 +96,7 @@ class SaunaServiceTest {
             .thenReturn(Optional.of(new CabinReading(new BigDecimal("64.13"), READ_AT.plusMillis(459).plusNanos(574))));
 
         state().as(StepVerifier::create)
-            .expectNext(new SaunaReply(new BigDecimal("64.13"), LocalDateTime.of(2026, 12, 9, 20, 0), false, null, NO_PLUG, null))
+            .expectNext(new SaunaReply(new BigDecimal("64.13"), LocalDateTime.of(2026, 12, 9, 20, 0), false, null, NO_PLUG, null, null))
             .verifyComplete();
     }
 
@@ -102,7 +106,7 @@ class SaunaServiceTest {
         clock.advance(Duration.ofMinutes(3));
 
         state().as(StepVerifier::create)
-            .expectNext(new SaunaReply(new BigDecimal("64.13"), LocalDateTime.of(2026, 12, 9, 20, 0), true, null, NO_PLUG, null))
+            .expectNext(new SaunaReply(new BigDecimal("64.13"), LocalDateTime.of(2026, 12, 9, 20, 0), true, null, NO_PLUG, null, null))
             .verifyComplete();
     }
 
@@ -111,7 +115,7 @@ class SaunaServiceTest {
         when(cabinProbe.last()).thenReturn(Optional.empty());
 
         state().as(StepVerifier::create)
-            .expectNext(new SaunaReply(null, null, true, null, NO_PLUG, null))
+            .expectNext(new SaunaReply(null, null, true, null, NO_PLUG, null, null))
             .verifyComplete();
     }
 
@@ -123,7 +127,7 @@ class SaunaServiceTest {
         clock.advance(Duration.ofMinutes(5));
 
         state.as(StepVerifier::create)
-            .expectNext(new SaunaReply(new BigDecimal("64.13"), LocalDateTime.of(2026, 12, 9, 20, 0), true, null, NO_PLUG, null))
+            .expectNext(new SaunaReply(new BigDecimal("64.13"), LocalDateTime.of(2026, 12, 9, 20, 0), true, null, NO_PLUG, null, null))
             .verifyComplete();
     }
 
@@ -136,7 +140,7 @@ class SaunaServiceTest {
 
         state().as(StepVerifier::create)
             .expectNext(new SaunaReply(new BigDecimal("41.00"), LocalDateTime.of(2026, 12, 9, 20, 0), false,
-                new SaunaReply.Session("heating", LocalDateTime.of(2026, 12, 9, 19, 40), null, new BigDecimal("41.25"), null), NO_PLUG, null))
+                new SaunaReply.Session("heating", LocalDateTime.of(2026, 12, 9, 19, 40), null, new BigDecimal("41.25"), null), NO_PLUG, null, null))
             .verifyComplete();
     }
 
@@ -153,7 +157,7 @@ class SaunaServiceTest {
 
         state().as(StepVerifier::create)
             .expectNext(new SaunaReply(new BigDecimal("41.00"), LocalDateTime.of(2026, 12, 9, 20, 0), false, forecast,
-                NO_PLUG, null))
+                NO_PLUG, null, null))
             .verifyComplete();
 
         clock.advance(SaunaService.STALE_AFTER);
@@ -161,7 +165,7 @@ class SaunaServiceTest {
         state().as(StepVerifier::create)
             .expectNext(new SaunaReply(new BigDecimal("41.00"), LocalDateTime.of(2026, 12, 9, 20, 0), true,
                 new SaunaReply.Session("heating", LocalDateTime.of(2026, 12, 9, 19, 40), null, new BigDecimal("41.00"),
-                    null), NO_PLUG, null))
+                    null), NO_PLUG, null, null))
             .verifyComplete();
     }
 
@@ -174,7 +178,7 @@ class SaunaServiceTest {
 
         state().as(StepVerifier::create)
             .expectNext(new SaunaReply(null, null, true, new SaunaReply.Session("ready",
-                LocalDateTime.of(2026, 12, 9, 19, 40), LocalDateTime.of(2026, 12, 9, 19, 55), new BigDecimal("70.00"), null), NO_PLUG, null))
+                LocalDateTime.of(2026, 12, 9, 19, 40), LocalDateTime.of(2026, 12, 9, 19, 55), new BigDecimal("70.00"), null), NO_PLUG, null, null))
             .verifyComplete();
     }
 
@@ -191,7 +195,7 @@ class SaunaServiceTest {
         state().as(StepVerifier::create)
             .expectNext(new SaunaReply(null, null, true, null, new SaunaReply.Preheat(true, true,
                 new BigDecimal("1845.2"), LocalDateTime.of(2026, 12, 9, 22, 5), LocalDateTime.of(2026, 12, 9, 19, 50),
-                "manual", LocalDateTime.of(2026, 12, 9, 21, 50), NOT_READ), null))
+                "manual", LocalDateTime.of(2026, 12, 9, 21, 50), NOT_READ), null, null))
             .verifyComplete();
     }
 
@@ -203,13 +207,13 @@ class SaunaServiceTest {
             READ_AT.minus(Duration.ofMinutes(2)))));
 
         state().as(StepVerifier::create)
-            .expectNext(new SaunaReply(null, null, true, null, NO_PLUG, null))
+            .expectNext(new SaunaReply(null, null, true, null, NO_PLUG, null, null))
             .verifyComplete();
 
         when(preheatPlug.last()).thenReturn(Optional.of(new PlugReading(false, null, null, null, READ_AT)));
 
         state().as(StepVerifier::create)
-            .expectNext(new SaunaReply(null, null, true, null, NO_PLUG, null))
+            .expectNext(new SaunaReply(null, null, true, null, NO_PLUG, null, null))
             .verifyComplete();
     }
 
@@ -222,7 +226,7 @@ class SaunaServiceTest {
 
         state().as(StepVerifier::create)
             .expectNext(new SaunaReply(null, null, true, null, new SaunaReply.Preheat(false, null, null, null, null,
-                null, null, new SaunaReply.Automation(false, true)), null))
+                null, null, new SaunaReply.Automation(false, true)), null, null))
             .verifyComplete();
     }
 
@@ -235,12 +239,36 @@ class SaunaServiceTest {
             .verifyComplete();
     }
 
+    //the last reading of the vestibule with the time its gateway heard it, to the second; fresh within 5 min
+    @Test
+    void should_answer_the_vestibule_as_its_gateway_last_heard_it() {
+        when(vestibuleThermometer.last()).thenReturn(Optional.of(
+            new VestibuleReading(new BigDecimal("9.90"), READ_AT.minusSeconds(299).plusMillis(400))));
+
+        state().as(StepVerifier::create)
+            .expectNext(new SaunaReply(null, null, true, null, NO_PLUG, null,
+                new SaunaReply.Vestibule(new BigDecimal("9.90"), LocalDateTime.of(2026, 12, 9, 19, 55, 1), false)))
+            .verifyComplete();
+    }
+
+    //nothing heard for 5 min (five packets): the reading stays, marked stale
+    @Test
+    void should_answer_the_vestibule_stale_after_five_minutes() {
+        when(vestibuleThermometer.last()).thenReturn(Optional.of(
+            new VestibuleReading(new BigDecimal("9.90"), READ_AT.minus(Duration.ofMinutes(5)))));
+
+        state().as(StepVerifier::create)
+            .expectNext(new SaunaReply(null, null, true, null, NO_PLUG, null,
+                new SaunaReply.Vestibule(new BigDecimal("9.90"), LocalDateTime.of(2026, 12, 9, 19, 55), true)))
+            .verifyComplete();
+    }
+
     private Mono<SaunaReply> state() {
         return sut().state();
     }
 
     private SaunaService sut() {
         return new SaunaService(cabinProbe, sessionTracker, preheatPlug, preheatControl, automationSwitch, doorSensor,
-            clock);
+            vestibuleThermometer, clock);
     }
 }

@@ -101,6 +101,12 @@ sauna:
     # the automation of the preheat (HAS-596): on at the start of a session, off at its end. While false it decides and
     # logs, and sends nothing; the manifest sets it (true since HAS-613)
     automatic: ${sauna-preheat-automatic:false}
+  # the thermometer of the vestibule (HAS-603): the BLU H&T SAUNA VESTIBULE THERMOMETER (registry 165), read every minute
+  # from the BTHome gateway that holds it (SANCTUM BOOK). No default for either on purpose: cholewa.required-properties
+  # refuses the start without the variables
+  vestibule:
+    gateway: ${sauna-vestibule-gateway-address}
+    sensor: ${sauna-vestibule-sensor}
   # the two lights of the sauna following the cabin (HAS-606, the look agreed with the owner on 2026-12-14), through
   # light-service under the source sauna. A bare number of a duration is minutes
   lights:
@@ -170,6 +176,11 @@ cholewa:
     # the address of the preheat plug comes from the manifest (HAS-595)
     - property: sauna.preheat.address
       variable: sauna-preheat-address
+    # the gateway and the Bluetooth address of the thermometer of the vestibule come from the manifest (HAS-603)
+    - property: sauna.vestibule.gateway
+      variable: sauna-vestibule-gateway-address
+    - property: sauna.vestibule.sensor
+      variable: sauna-vestibule-sensor
   notification:
     enabled: true
     # a headers exchange, and "env" is one of the two headers it routes by
@@ -247,6 +258,9 @@ sauna:
     address: localhost:1
   preheat:
     address: localhost:1
+  vestibule:
+    gateway: localhost:1
+    sensor: "00:00:00:00:00:00"
 
 internal:
   service:
