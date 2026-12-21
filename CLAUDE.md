@@ -53,7 +53,7 @@ review - the owner had Claude scaffold the service (HAS-591) and reviews it in I
 - Build + tests: `mvn verify` - **needs a running Docker** since HAS-592: `CabinTemperatureRepositoryTest` runs the
   migrations and the PostgreSQL-only history query against a PostgreSQL in a container (Testcontainers).
 - Local run: `home,local` Spring profiles, port `6019` (Actuator `8019`); in-cluster port `6200`, Actuator `8200`.
-- Spring Boot **4.2.0**, logbook 4.2.0; own libraries on the latest releases. The plugins the Boot parent manages carry
+- Spring Boot **4.2.1** (since HAS-613), logbook 4.2.0; own libraries on the latest releases. The plugins the Boot parent manages carry
   no version of their own; `tidy-maven-plugin` keeps its property.
 - Line endings LF (`.gitattributes`, `.editorconfig`); the short Discord step in `CI.yml`.
 
@@ -136,8 +136,8 @@ review - the owner had Claude scaffold the service (HAS-591) and reviews it in I
   repeated**; a refusal or a timeout is 503 `PREHEAT_UNREACHABLE` and nothing is stored (a timed-out command may still
   have been carried out - the next read says). **Every on carries `toggle_after` = `sauna.preheat.safety-off`** (2 h 15
   min, owner 2026-12-08; 15 min..8 h and longer than `without-session`, pinned by `PreheatPropertiesTest`): the plug
-  switches itself off with the service gone. The device-wide `auto_off` stays false - it would also cut the camera the
-  plug feeds today. A second on while a preheat is open re-arms the timer and keeps the open preheat (its start, its
+  switches itself off with the service gone. The device-wide `auto_off` stays false - the safety timer is `toggle_after`
+  alone (the plug fed the sauna camera too until HAS-613, 2026-12-20; it feeds only the fan heater now). A second on while a preheat is open re-arms the timer and keeps the open preheat (its start, its
   reason). `sauna_preheat` (V5) holds the open preheat (at most one, a partial unique index) with `reason` manual /
   session, `started_by` the member, `ended_by` manual / timeout / session; memory changes only after a store and is
   read back after a failed, timed-out or cancelled write. **A plug seen off does not end a preheat** (the load shedding of
@@ -151,7 +151,8 @@ review - the owner had Claude scaffold the service (HAS-591) and reviews it in I
   on by someone else - first the load shedding of energy-service after an outage, which switches back on without a
   timer - so it gets one off and an alert on the technical channel (publish cut off after 5 s, swallowed); an off that
   failed is told and not repeated until the plug is seen out of that state (a plug that does not answer does not end the
-  episode). The camera (3-4 W) is never cut by it; the heater is meant to run only through the dashboard. **Accepted
+  episode). The heater (about 1.9 kW) is meant to run only through the dashboard or the automation - switched on in
+  the Shelly app it is cut by the guard (seen 2026-12-20, twice within a minute). **Accepted
   (2026-12-10)**: a second on keeps the start of the open preheat, so its 2 h count from the first press (the dashboard
   shows `endsAt`); right after a restart, until the session tracker read its state back on the first probe reading, an
   open session is not known and a preheat by hand older than 2 h may be timed out - **changed by HAS-596**: a preheat by hand is timed out only while
@@ -180,9 +181,9 @@ review - the owner had Claude scaffold the service (HAS-591) and reviews it in I
   automation waits while the sessions are not known. **The switch** `PUT /home/sauna/preheat/automation`
   `{"enabled": true|false}` (`sauna_preheat_automation`, V6, one row, on by default; 400 `INVALID_AUTOMATION`) stops the
   on and the renewal; the end of a session still ends its preheat. **`sauna.preheat.automatic`** (variable
-  `sauna-preheat-automatic`, false without it, false in the manifest) is the gate above it: while false the decision is
-  logged at INFO (a renewal at DEBUG - it repeats every pass) and nothing is sent nor stored (but the end of a leftover preheat of a session above) - **false until the camera is
-  moved off the plug**, since the off at the end of a session would cut it (an open item of the epic). The guard of
+  `sauna-preheat-automatic`, false without it, true in the manifest since HAS-613, 2026-12-20) is the gate above it: while false the decision is
+  logged at INFO (a renewal at DEBUG - it repeats every pass) and nothing is sent nor stored (but the end of a leftover preheat of a session above) - it was false until the
+  camera was moved off the plug (HAS-613, 2026-12-20), since the off at the end of a session would have cut it. The guard of
   HAS-595 stays as it was: a plug drawing above 100 W with no timer and no preheat open is switched off - it supersedes
   the line of HAS-596 that would have taken such a plug as a preheat by hand (owner's decision of 2026-12-10).
 - **The entrance door (HAS-605)**: the sensor calls `GET /home/sauna/events/gen1?event=open|close` (its open and close

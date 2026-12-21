@@ -19,8 +19,8 @@ import java.util.concurrent.atomic.AtomicReference;
  * The preheat plug of the vestibule (HAS-595): the Plus Plug S SAUNA PREHEAT, output 0, over the RPC of its firmware. The
  * last read is kept here for the API. A command is sent once and never repeated (a timeout may mean it was carried out -
  * the next read says); every on carries the safety timer {@code sauna.preheat.safety-off} as {@code toggle_after}, so
- * the plug switches itself off even with the service gone. The device-wide {@code auto_off} is not used: it would cut
- * whatever else the plug feeds (the camera today).
+ * the plug switches itself off even with the service gone. The device-wide {@code auto_off} is not used - the safety timer
+ * is {@code toggle_after} alone.
  */
 @Slf4j
 @Component

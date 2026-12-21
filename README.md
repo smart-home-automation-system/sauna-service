@@ -11,7 +11,7 @@
 
 ![GitHub top language](https://img.shields.io/github/languages/top/smart-home-automation-system/sauna-service?style=plastic)
 ![Java](https://img.shields.io/badge/java-21-yellow?style=plastic)
-![SpringBoot](https://img.shields.io/badge/SpringBoot-4.2.0-blue?style=plastic)
+![SpringBoot](https://img.shields.io/badge/SpringBoot-4.2.1-blue?style=plastic)
 [![Coverage](https://sonarcloud.io/api/project_badges/measure?project=smart-home-automation-system_sauna-service&metric=coverage)](https://sonarcloud.io/summary/new_code?id=smart-home-automation-system_sauna-service)
 [![Lines of Code](https://sonarcloud.io/api/project_badges/measure?project=smart-home-automation-system_sauna-service&metric=ncloc)](https://sonarcloud.io/summary/new_code?id=smart-home-automation-system_sauna-service)
 
@@ -67,11 +67,10 @@ and drives the preheat plug of the vestibule (HAS-595, HAS-596):
   hour while it lasts, off at its end whatever ended it. Never switched on by itself during the load shedding of
   `energy-service`, nor while `energy-service` does not answer. A command the plug does not show is sent again after
   1 min, three times at most. The automation has a switch of its own (`sauna_preheat_automation`, on by default), and
-  the property `sauna.preheat.automatic` of the manifest keeps it deciding and logging only, sending nothing, until
-  the camera the plug feeds today is moved off it.
+  the property `sauna.preheat.automatic` of the manifest (true since HAS-613) false keeps it deciding and logging only,
+  sending nothing.
 - A heater on the plug switched on by someone else with no timer - the load shedding of `energy-service` after an
-  outage, the button, the Shelly app - is switched off once and told on the technical channel; the camera the plug
-  feeds today is never cut by it.
+  outage, the button, the Shelly app - is switched off once and told on the technical channel.
 
 and hears the entrance door of the sauna building (HAS-605):
 
@@ -148,7 +147,7 @@ and colours the two lights of the sauna by the cabin (HAS-606, the look agreed w
   /home/light/{id}/color`, source `sauna`).
 - Base path `/home/sauna`; routed by `api-gateway-service` from HAS-597 (`/sauna/**`, every method - the door sensor
   reaches `/events/gen1` through it).
-- Spring Boot 4.2.0, Java 21; `cholewa-commons` 2.0.0, `smart-home-sdk` 1.31.0, `shelly-client` 2.9.0.
+- Spring Boot 4.2.1, Java 21; `cholewa-commons` 2.0.0, `smart-home-sdk` 1.31.0, `shelly-client` 2.9.0.
 
 ## API
 

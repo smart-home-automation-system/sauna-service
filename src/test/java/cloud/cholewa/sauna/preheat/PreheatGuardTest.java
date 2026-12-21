@@ -20,7 +20,7 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 //The guard of the preheat plug (HAS-595, owner 2026-12-10): a heater with no bound switched off once an episode, the
-//technical channel told; the camera, a running timer and an open preheat left alone
+//technical channel told; a small draw, a running timer and an open preheat left alone
 @ExtendWith(MockitoExtension.class)
 class PreheatGuardTest {
 
@@ -89,7 +89,7 @@ class PreheatGuardTest {
     }
 
     @Test
-    void should_leave_the_camera_a_running_timer_and_an_open_preheat_alone() {
+    void should_leave_a_small_draw_a_running_timer_and_an_open_preheat_alone() {
         final PreheatGuard sut = new PreheatGuard(plug, notificationPublisher);
 
         sut.check(new PlugReading(true, true, new BigDecimal("3.4"), null, AT), false).as(StepVerifier::create)

@@ -51,7 +51,7 @@ public record SaunaReply(BigDecimal temperature, LocalDateTime measuredAt, boole
      * {@code enabled} - the switch: a session switches the heater on at its start, renews its timer and switches it off
      * at its end; left out while the service has not read it yet - never a default.<br>
      * {@code automatic} - {@code sauna.preheat.automatic} of the manifest: false while the automation only decides and
-     * logs, and sends nothing (until the camera is off the plug), whatever the switch.
+     * logs, and sends nothing, whatever the switch (true in the manifest since HAS-613).
      */
     @JsonInclude(JsonInclude.Include.NON_NULL)
     public record Automation(Boolean enabled, boolean automatic) {
