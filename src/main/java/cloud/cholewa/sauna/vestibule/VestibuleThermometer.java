@@ -45,7 +45,7 @@ public class VestibuleThermometer {
     //at most each - shelly.client) and the store (5 s); below the delay of a minute
     static final Duration LIMIT = Duration.ofSeconds(30);
     //the BTHome object of a temperature in C
-    static final int TEMPERATURE = 0x45;
+    static final int TEMPERATURE_OBJECT = 0x45;
 
     private static final String SENSOR = "bthomesensor:";
     //the range of the cabin, which the table keeps too; an H&T measures far less, so a value outside is no reading
@@ -137,7 +137,7 @@ public class VestibuleThermometer {
     private static boolean isTemperatureOf(final Map<String, Object> config, final String sensor) {
         return config != null
             && config.get("addr") instanceof String address && address.equalsIgnoreCase(sensor)
-            && config.get("obj_id") instanceof Number object && object.intValue() == TEMPERATURE;
+            && config.get("obj_id") instanceof Number object && object.intValue() == TEMPERATURE_OBJECT;
     }
 
     //a value that is not a number, or no time it was heard, is no reading: a sensor not heard since the gateway started
