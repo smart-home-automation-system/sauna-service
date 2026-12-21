@@ -7,22 +7,27 @@ import reactor.core.publisher.Mono;
 
 import java.time.LocalDateTime;
 
-//The history of the cabin temperature (HAS-592) for the charts of the dashboard (HAS-599): one range a request, read in
-//one statement - a request holds one connection of the pool of 2, the other stays free for the store of the probe
+//The history of a temperature - the cabin (HAS-592) and, since HAS-603, the vestibule - for the charts of the dashboard
+//(HAS-599): one range a request, read in one statement - a request holds one connection of the pool of 2, the other
+//stays free for the stores of the readings
 @Service
 @RequiredArgsConstructor
 public class TemperatureHistoryService {
 
-    private final CabinTemperatureRepository repository;
+    private final TemperatureRepository repository;
 
-    public Mono<TemperatureHistoryReply> history(final LocalDateTime from, final LocalDateTime to) {
+    public Mono<TemperatureHistoryReply> history(
+        final TemperatureSeries series,
+        final LocalDateTime from,
+        final LocalDateTime to
+    ) {
         return Mono.fromCallable(() -> new HistoryRange(from, to))
-            .flatMap(this::historyOf);
+            .flatMap(range -> historyOf(series, range));
     }
 
-    private Mono<TemperatureHistoryReply> historyOf(final HistoryRange range) {
+    private Mono<TemperatureHistoryReply> historyOf(final TemperatureSeries series, final HistoryRange range) {
         final long bucketSeconds = range.bucket().toSeconds();
-        return repository.history(range.from(), range.to(), bucketSeconds)
+        return repository.history(series, range.from(), range.to(), bucketSeconds)
             .collectList()
             .map(points -> new TemperatureHistoryReply(range.from(), range.to(), bucketSeconds, points));
     }

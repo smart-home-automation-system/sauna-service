@@ -95,6 +95,19 @@ class SaunaServiceApplicationTest {
         assertThat(probeProperties.address()).isEqualTo("localhost:1");
     }
 
+    //the gateway and the address of the thermometer of the vestibule have no default either (HAS-603)
+    @Test
+    void should_require_the_gateway_and_the_sensor_of_the_vestibule() {
+        assertThat(environment.getProperty("cholewa.required-properties[4].property"))
+            .isEqualTo("sauna.vestibule.gateway");
+        assertThat(environment.getProperty("cholewa.required-properties[4].variable"))
+            .isEqualTo("sauna-vestibule-gateway-address");
+        assertThat(environment.getProperty("cholewa.required-properties[5].property"))
+            .isEqualTo("sauna.vestibule.sensor");
+        assertThat(environment.getProperty("cholewa.required-properties[5].variable"))
+            .isEqualTo("sauna-vestibule-sensor");
+    }
+
     //the poll of the probe and the retention never run in a context test: neither the device nor the database is called
     @Test
     void should_schedule_nothing_in_tests() {

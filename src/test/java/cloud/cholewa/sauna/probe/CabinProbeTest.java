@@ -7,7 +7,8 @@ import ch.qos.logback.core.read.ListAppender;
 import cloud.cholewa.commons.notification.NotificationPublisher;
 import cloud.cholewa.sauna.MovableClock;
 import cloud.cholewa.sauna.config.ProbeProperties;
-import cloud.cholewa.sauna.history.CabinTemperatureRecorder;
+import cloud.cholewa.sauna.history.TemperatureRecorder;
+import cloud.cholewa.sauna.history.TemperatureSeries;
 import cloud.cholewa.sauna.lights.SaunaLights;
 import cloud.cholewa.sauna.session.SessionTracker;
 import cloud.cholewa.shelly.http.ShellyGen1Client;
@@ -44,7 +45,7 @@ import static org.mockito.Mockito.when;
 
 //The poll of the cabin probe (HAS-592) against a stubbed probe - a MockWebServer answering the /status of a Shelly 1
 //with the add-on, never the device of the house - with the real client of shelly-client and the real silence monitor;
-//the store is mocked (its rules: CabinTemperatureRecorderTest) and so is the publisher
+//the store is mocked (its rules: TemperatureRecorderTest) and so is the publisher
 @ExtendWith(MockitoExtension.class)
 class CabinProbeTest {
 
@@ -53,7 +54,7 @@ class CabinProbeTest {
     private static final Instant START = Instant.parse("2026-12-09T19:00:00Z");
 
     @Mock
-    private CabinTemperatureRecorder recorder;
+    private TemperatureRecorder recorder;
     @Mock
     private SessionTracker sessions;
     @Mock
@@ -95,14 +96,14 @@ class CabinProbeTest {
     //sensor 0 of ext_temperature, to two decimals, with the time the service read it; handed to the history
     @Test
     void should_keep_and_store_the_temperature_of_the_add_on() throws InterruptedException {
-        when(recorder.store(any())).thenReturn(Mono.empty());
+        when(recorder.store(any(), any(), any())).thenReturn(Mono.empty());
         answers(64.125);
 
         sut.pass().as(StepVerifier::create).verifyComplete();
 
         final CabinReading expected = new CabinReading(new BigDecimal("64.13"), START);
         assertThat(sut.last()).contains(expected);
-        verify(recorder).store(expected);
+        verify(recorder).store(TemperatureSeries.CABIN, expected.celsius(), expected.at());
         verify(sessions).observe(expected);
         verify(lights).observe(expected);
         assertThat(probe.takeRequest().getUrl().encodedPath()).isEqualTo("/status");
@@ -112,7 +113,7 @@ class CabinProbeTest {
     //they got - their rules were built and validated on a reading every 30 s
     @Test
     void should_hand_the_history_and_the_sessions_a_reading_every_30_s_and_the_lights_every_one() {
-        when(recorder.store(any())).thenReturn(Mono.empty());
+        when(recorder.store(any(), any(), any())).thenReturn(Mono.empty());
         for (int pass = 0; pass < 7; pass++) {
             answers(60.0 + pass);
             sut.pass().as(StepVerifier::create).verifyComplete();
@@ -120,8 +121,8 @@ class CabinProbeTest {
         }
 
         verify(lights, times(7)).observe(any());
-        verify(recorder).store(new CabinReading(new BigDecimal("60.00"), START));
-        verify(recorder).store(new CabinReading(new BigDecimal("66.00"), START.plusSeconds(30)));
+        verify(recorder).store(TemperatureSeries.CABIN, new BigDecimal("60.00"), START);
+        verify(recorder).store(TemperatureSeries.CABIN, new BigDecimal("66.00"), START.plusSeconds(30));
         verify(sessions, times(2)).observe(any());
         assertThat(sut.last()).contains(new CabinReading(new BigDecimal("66.00"), START.plusSeconds(30)));
     }
@@ -129,7 +130,7 @@ class CabinProbeTest {
     //the DS18B20 came loose: the device answers without a temperature, and the last reading holds
     @Test
     void should_keep_the_last_reading_when_the_add_on_has_no_temperature() {
-        when(recorder.store(any())).thenReturn(Mono.empty());
+        when(recorder.store(any(), any(), any())).thenReturn(Mono.empty());
         answers(21.5);
         sut.pass().as(StepVerifier::create).verifyComplete();
         clock.advance(Duration.ofSeconds(30));
@@ -157,7 +158,7 @@ class CabinProbeTest {
 
     @Test
     void should_take_the_bounds_of_the_range_of_the_sensor() {
-        when(recorder.store(any())).thenReturn(Mono.empty());
+        when(recorder.store(any(), any(), any())).thenReturn(Mono.empty());
         answers(125.0);
 
         sut.pass().as(StepVerifier::create).verifyComplete();
@@ -171,7 +172,7 @@ class CabinProbeTest {
     void should_alert_once_when_the_probe_is_silent_for_ten_minutes_and_tell_its_return() {
         when(notificationPublisher.publishAlert(anyString())).thenReturn(Mono.empty());
         when(notificationPublisher.publishInfo(anyString())).thenReturn(Mono.empty());
-        when(recorder.store(any())).thenReturn(Mono.empty());
+        when(recorder.store(any(), any(), any())).thenReturn(Mono.empty());
 
         for (int pass = 0; pass < 20; pass++) {
             failingPass();

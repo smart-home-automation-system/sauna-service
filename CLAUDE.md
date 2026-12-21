@@ -6,7 +6,7 @@ sessions, tell the household about them (`sauna started` / `sauna ready` / `saun
 the preheat plug of the vestibule and colour the lights of the sauna. Scaffolded in HAS-591 from `water-service` (the
 `new-service` skill), in the shape of `boiler-service` for the broker and the database; the probe is HAS-592, the
 sessions HAS-593, the messages HAS-594, the preheat HAS-595 / HAS-596, the route of the gateway HAS-597, the dashboard
-HAS-599; the sauna leaves `heating-service` with HAS-601; the forecast of "ready at" HAS-602; the lights HAS-606.
+HAS-599; the sauna leaves `heating-service` with HAS-601; the forecast of "ready at" HAS-602; the lights HAS-606; the vestibule thermometer HAS-603.
 
 Part of the smart-home-automation-system organization — org-wide conventions, the
 repository map and working rules come from the workspace-level context
@@ -26,7 +26,8 @@ review - the owner had Claude scaffold the service (HAS-591) and reviews it in I
   (since HAS-596, `GET /home/energy/status`, `shedding.active` only, read only when the automation is about to switch
   on); `light-service` >= 0.16.0 for the two lights of the sauna (since HAS-606: `GET /home/light/{id}` while a session
   is open and at an opening of the door, `POST /home/light/{id}/color` and `POST /home/light/{id}?turn=off`, always
-  `source=sauna`).
+  `source=sauna`); the BTHome gateway of the vestibule thermometer over HTTP on the LAN (since HAS-603;
+  `ShellyRpcClient.dynamicComponents`, `Shelly.GetComponents` every minute).
 - Publishes to: the headers exchange `notification` on `/notification` (`NotificationPublisher` of `cholewa-commons`) -
   the silence of the probe and, since HAS-595, the guard of the preheat plug (technical channel) and, since HAS-594,
   the household events of the sessions. Consumes
@@ -46,12 +47,16 @@ review - the owner had Claude scaffold the service (HAS-591) and reviews it in I
   no default). **A second writer of that plug: energy-service** switches it off at once during an outage of the grid
   and back on after it (its load shedding, one of its nine plugs) - over `Switch.Set` without a timer. The entrance
   door sensor SAUNA ENTRANCE (a Door/Window 2, Gen1, battery, **not in the registry on purpose**) calls the service
-  (HAS-605) - never polled, it sleeps.
+  (HAS-605) - never polled, it sleeps. The vestibule thermometer SAUNA VESTIBULE THERMOMETER (a BLU H&T, registry 165,
+  HAS-603) is read through its BTHome gateway SANCTUM BOOK (a 1PM Gen3; `sauna.vestibule.gateway`, variable
+  `sauna-vestibule-gateway-address`, and its Bluetooth address `sauna.vestibule.sensor`, variable
+  `sauna-vestibule-sensor` - neither with a default).
 
 ## Build & run
 
-- Build + tests: `mvn verify` - **needs a running Docker** since HAS-592: `CabinTemperatureRepositoryTest` runs the
-  migrations and the PostgreSQL-only history query against a PostgreSQL in a container (Testcontainers).
+- Build + tests: `mvn verify` - **needs a running Docker** since HAS-592: `TemperatureRepositoryTest` (named
+  `CabinTemperatureRepositoryTest` before HAS-603) runs the migrations and the PostgreSQL-only history query against a
+  PostgreSQL in a container (Testcontainers).
 - Local run: `home,local` Spring profiles, port `6019` (Actuator `8019`); in-cluster port `6200`, Actuator `8200`.
 - Spring Boot **4.2.1** (since HAS-613), logbook 4.2.0; own libraries on the latest releases. The plugins the Boot parent manages carry
   no version of their own; `tidy-maven-plugin` keeps its property.
@@ -84,11 +89,26 @@ review - the owner had Claude scaffold the service (HAS-591) and reviews it in I
   replays were built on a reading every 30 s. Sensor 0 of `ext_temperature`, refused outside -55..125 C (a loose
   DS18B20). The last reading lives in memory - `GET /home/sauna` answers from it, `stale` after 3 min, `temperature` left out before the
   first read. A failed read keeps the last reading.
-- **The history**: `cabin_temperature` (V2) gets a row on a change of 0.2 C or more, or every 10 min, and after a
-  failed store the next reading whatever it is (`CabinTemperatureRecorder` - bounded at 5 s, never fails the pass).
-  `sauna.history.retention` (365d, a bare number is days, 31..3650) deleted nightly at 03:40. The history answers one
+- **The history**: `cabin_temperature` (V2) and, since HAS-603, `vestibule_temperature` (V8, the same shape) - each a
+  series of `TemperatureSeries`, which holds the statements of its table written out whole (never built from a name).
+  A series gets a row on a change of 0.2 C or more, or every 10 min, and after a failed store the next reading whatever
+  it is (`TemperatureRecorder` - the last row of each series on its own, bounded at 5 s, never fails the pass).
+  `sauna.history.retention` (365d, a bare number is days, 31..3650) deleted nightly at 03:40 from both tables, one after
+  the other, a failure of one not in the way of the other (`TemperatureRetention`). The history answers one
   range a request in one statement, buckets of 1 min up to 12 h (`HistoryRange` - **a copy** of the rules of
   heating-, water- and weather-service with the 1-min bucket of an evening added; the four copies differ), 400 `INVALID_RANGE` (`SaunaError`, pinned by `SaunaErrorTest` - wire contract for the dashboard).
+- **The vestibule thermometer (HAS-603)**: `VestibuleThermometer` reads the dynamic components of its gateway every
+  minute (`Shelly.GetComponents`, page by page - shelly-client), bounded at 30 s; the `bthomesensor` whose `addr` is
+  the sensor (any case) and `obj_id` 0x45 is the reading - never found by its component id, which a new add changes -
+  its `value` (refused outside -55..125 C) and `last_updated_ts` (the time the gateway heard the packet, never later
+  than the read). The sensor sends a packet about once a minute and the gateway stamps each, so a reading not newer than
+  the last one is not taken again; a taken one is kept for `vestibule` in `GET /home/sauna` (`stale` after 5 min,
+  `SaunaService.VESTIBULE_STALE_AFTER`) and stored (`TemperatureSeries.VESTIBULE`). A failed read - no answer, or no
+  temperature of the sensor on the gateway (not added, or not heard since the gateway started) - keeps the last reading:
+  the first a WARN, the return an INFO. **No silence alert** and nothing acts on it (the task: information - the fan
+  heater has its own thermostat). `GET /home/sauna/vestibule/temperature/history` answers like the history of the cabin.
+  Read on the real gateway on 2026-12-21 (a local run against the rehearsal database): 9.80 C, the value of
+  `bthomesensor:213`.
 - **The silence of the probe** (`ProbeSilenceMonitor`): judged by whole passes; one alert after 10 min of failed
   passes, one info on the return, a silence whose alert never got through told with its return; the notice is bounded
   at 10 s and swallowed. Its state is in memory: a restart mid-silence tells it again.
@@ -256,4 +276,6 @@ review - the owner had Claude scaffold the service (HAS-591) and reviews it in I
   the grant, over TLS; a second start migrated nothing) and V4 (HAS-594: the 0.3.0 image applied V1-V3, an open row
   inserted, the new build V4 as a non-owner - the row read back told, the defaults FALSE after, R2DBC over TLSv1.3; a
   second start migrated nothing) and V6 (HAS-596: the 0.5.0 image applied V1-V5, the new build V6 as a non-owner over
-  TLSv1.3, the switch read and written through the API; a second start migrated nothing).
+  TLSv1.3, the switch read and written through the API; a second start migrated nothing) and V8 (HAS-603: the 0.9.2
+  image applied V1-V7, a cabin row inserted, the new build V8 as a non-owner - the cabin history read back, a second
+  start migrated nothing, a reading of the real gateway stored).

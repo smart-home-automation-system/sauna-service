@@ -15,11 +15,22 @@ import java.time.LocalDateTime;
  * sessions back after a start.<br>
  * {@code preheat} - the preheat plug of the vestibule (HAS-595) and its automation (HAS-596); always there.<br>
  * {@code door} - the entrance door of the sauna building as its sensor last reported it (HAS-605); left out until the
- * first report - never a default.
+ * first report - never a default.<br>
+ * {@code vestibule} - the thermometer of the vestibule of the sauna building (HAS-603); left out while the service has
+ * not read it since its start - never a default.
  */
 @JsonInclude(JsonInclude.Include.NON_NULL)
 public record SaunaReply(BigDecimal temperature, LocalDateTime measuredAt, boolean stale, Session session,
-                         Preheat preheat, Door door) {
+                         Preheat preheat, Door door, Vestibule vestibule) {
+
+    /**
+     * {@code temperature} - the last reading of the thermometer of the vestibule, in C, however old.<br>
+     * {@code measuredAt} - when its gateway heard the sensor send it, wall-clock time of the house, to the second.<br>
+     * {@code stale} - nothing heard for 5 min (the sensor sends about once a minute): the temperature is not the
+     * vestibule of now.
+     */
+    public record Vestibule(BigDecimal temperature, LocalDateTime measuredAt, boolean stale) {
+    }
 
     /**
      * {@code state} - {@code open} or {@code closed}, as the sensor reported it last.<br>

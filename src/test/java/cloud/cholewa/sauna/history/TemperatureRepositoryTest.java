@@ -21,15 +21,18 @@ import reactor.test.StepVerifier;
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
 
+import static cloud.cholewa.sauna.history.TemperatureSeries.CABIN;
+import static cloud.cholewa.sauna.history.TemperatureSeries.VESTIBULE;
 import static org.assertj.core.api.Assertions.assertThat;
 
-//The table cabin_temperature as the migrations of the service create it (V1, V2 - HAS-592), in a PostgreSQL in Docker
-//- the setup of the repository tests of boiler-service. Without a Docker the test fails
+//The tables cabin_temperature (V2 - HAS-592) and vestibule_temperature (V8 - HAS-603) as the migrations of the service
+//create them, in a PostgreSQL in Docker - the setup of the repository tests of boiler-service. Without a Docker the test
+//fails
 @DataR2dbcTest
 @Testcontainers
 @ActiveProfiles("test")
-@Import(CabinTemperatureRepository.class)
-class CabinTemperatureRepositoryTest {
+@Import(TemperatureRepository.class)
+class TemperatureRepositoryTest {
 
     private static final LocalDateTime EVENING = LocalDateTime.of(2026, 12, 9, 18, 0);
 
@@ -37,7 +40,7 @@ class CabinTemperatureRepositoryTest {
     private static final PostgreSQLContainer POSTGRES = new PostgreSQLContainer("postgres:16-alpine");
 
     @Autowired
-    private CabinTemperatureRepository sut;
+    private TemperatureRepository sut;
 
     @Autowired
     private DatabaseClient databaseClient;
@@ -61,6 +64,7 @@ class CabinTemperatureRepositoryTest {
     @BeforeEach
     void forgetTheReadings() {
         databaseClient.sql("DELETE FROM cabin_temperature").then().as(StepVerifier::create).verifyComplete();
+        databaseClient.sql("DELETE FROM vestibule_temperature").then().as(StepVerifier::create).verifyComplete();
     }
 
     @Test
@@ -78,7 +82,7 @@ class CabinTemperatureRepositoryTest {
     //the range of a DS18B20, -55 to 125 C, kept by the table too
     @Test
     void should_refuse_a_temperature_outside_the_range_of_the_sensor() {
-        sut.insert(new BigDecimal("-127.00"), EVENING).as(StepVerifier::create)
+        sut.insert(CABIN, new BigDecimal("-127.00"), EVENING).as(StepVerifier::create)
             .verifyError(DataIntegrityViolationException.class);
         insert("-55.00", EVENING);
         insert("125.00", EVENING);
@@ -90,7 +94,7 @@ class CabinTemperatureRepositoryTest {
         insert("21.00", EVENING.minusDays(365));
         insert("22.00", EVENING);
 
-        sut.deleteOlderThan(EVENING.minusDays(365)).as(StepVerifier::create).expectNext(1L).verifyComplete();
+        sut.deleteOlderThan(CABIN, EVENING.minusDays(365)).as(StepVerifier::create).expectNext(1L).verifyComplete();
 
         databaseClient.sql("SELECT COUNT(*) AS rows FROM cabin_temperature")
             .map(row -> row.get("rows", Long.class))
@@ -111,7 +115,7 @@ class CabinTemperatureRepositoryTest {
         insert("64.00", EVENING.plusMinutes(3).plusSeconds(5));
         insert("70.00", EVENING.plusMinutes(4));
 
-        sut.history(EVENING, EVENING.plusMinutes(4), 60).collectList().as(StepVerifier::create)
+        sut.history(CABIN, EVENING, EVENING.plusMinutes(4), 60).collectList().as(StepVerifier::create)
             .assertNext(points -> assertThat(points).containsExactly(
                 new Point(EVENING, new BigDecimal("61.58"), new BigDecimal("61.00"), new BigDecimal("62.25")),
                 new Point(EVENING.plusMinutes(3), new BigDecimal("64.00"), new BigDecimal("64.00"),
@@ -125,13 +129,36 @@ class CabinTemperatureRepositoryTest {
         insert("30.00", EVENING.plusMinutes(8));
         insert("40.00", EVENING.plusMinutes(11));
 
-        sut.history(EVENING.plusMinutes(7), EVENING.plusMinutes(20), 300).collectList().as(StepVerifier::create)
+        sut.history(CABIN, EVENING.plusMinutes(7), EVENING.plusMinutes(20), 300).collectList().as(StepVerifier::create)
             .assertNext(points -> assertThat(points).extracting(Point::at)
                 .containsExactly(EVENING.plusMinutes(5), EVENING.plusMinutes(10)))
             .verifyComplete();
     }
 
+    //the vestibule (HAS-603): its own table, never mixed with the cabin - its insert, its delete and its history
+    @Test
+    void should_keep_the_vestibule_in_a_table_of_its_own() {
+        insert("64.00", EVENING.plusSeconds(10));
+        insert(VESTIBULE, "9.90", EVENING.minusDays(366));
+        insert(VESTIBULE, "9.90", EVENING.plusSeconds(20));
+        insert(VESTIBULE, "10.10", EVENING.plusSeconds(40));
+
+        sut.deleteOlderThan(VESTIBULE, EVENING.minusDays(365)).as(StepVerifier::create).expectNext(1L).verifyComplete();
+
+        sut.history(VESTIBULE, EVENING, EVENING.plusMinutes(1), 60).collectList().as(StepVerifier::create)
+            .assertNext(points -> assertThat(points).containsExactly(
+                new Point(EVENING, new BigDecimal("10.00"), new BigDecimal("9.90"), new BigDecimal("10.10"))))
+            .verifyComplete();
+        sut.history(CABIN, EVENING, EVENING.plusMinutes(1), 60).collectList().as(StepVerifier::create)
+            .assertNext(points -> assertThat(points).extracting(Point::max).containsExactly(new BigDecimal("64.00")))
+            .verifyComplete();
+    }
+
     private void insert(final String celsius, final LocalDateTime at) {
-        sut.insert(new BigDecimal(celsius), at).as(StepVerifier::create).verifyComplete();
+        insert(CABIN, celsius, at);
+    }
+
+    private void insert(final TemperatureSeries series, final String celsius, final LocalDateTime at) {
+        sut.insert(series, new BigDecimal(celsius), at).as(StepVerifier::create).verifyComplete();
     }
 }
